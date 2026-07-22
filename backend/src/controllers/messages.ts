@@ -23,18 +23,16 @@ import {
 } from '../services/stage-tools';
 import { StreamTagSanitizer } from '../services/stream-tag-sanitizer';
 import { applyStage3NeedActions, persistTurnState } from '../services/stream-turn-actions';
+import { admitStreamTurn } from '../services/stream-turn-admission';
 import { assembleStreamTurnContext } from '../services/stream-turn-context';
 import {
-  sendMessageRequestSchema,
   feelHeardRequestSchema,
   getMessagesQuerySchema,
-  DEFAULT_PRIVACY_PREFERENCES,
-  PrivacyPreferencesDTO,
   type StreamEvent,
 } from '@meet-without-fear/shared';
 import { notifyPartner, publishSessionEvent, publishMessageError } from '../services/realtime';
 import { successResponse, errorResponse } from '../utils/response';
-import { getPartnerUserId, isSessionCreator, touchUserSessionActivity } from '../utils/session';
+import { getPartnerUserId, isSessionCreator } from '../utils/session';
 import { embedSessionContent } from '../services/embedding';
 import { updateSessionSummary } from '../services/conversation-summarizer';
 import { runReconcilerForDirection } from '../services/reconciler';
@@ -48,15 +46,6 @@ import { cleanVisibleAIText } from '../utils/visible-text';
 // ============================================================================
 // Helpers
 // ============================================================================
-
-async function getShowActivityStatus(userId: string): Promise<boolean> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { privacyPreferences: true } as any,
-  });
-  const preferences = ((user as { privacyPreferences?: unknown } | null)?.privacyPreferences as PrivacyPreferencesDTO | null) ?? DEFAULT_PRIVACY_PREFERENCES;
-  return preferences.showActivityStatus;
-}
 
 /**
  * Check if partner has completed stage 1 "feel heard"
@@ -1184,118 +1173,27 @@ export async function sendMessageStream(req: Request, res: Response): Promise<vo
   try {
     logger.info(`[sendMessageStream:${requestId}] ========== SSE STREAM REQUEST START ==========`);
 
-    const user = req.user;
-    if (!user) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
-    }
-
-    const { id: sessionId } = req.params;
-
-    // Validate request body
-    const parseResult = sendMessageRequestSchema.safeParse(req.body);
-    if (!parseResult.success) {
-      res.status(400).json({ error: 'Invalid request body', details: parseResult.error.issues });
-      return;
-    }
-
-    const { content, refiningNeedId } = parseResult.data;
-
-    // Check session exists and user has access
-    const session = await prisma.session.findFirst({
-      where: {
-        id: sessionId,
-        relationship: {
-          members: {
-            some: { userId: user.id },
-          },
-        },
-      },
-    });
-
-    if (!session) {
-      res.status(404).json({ error: 'Session not found' });
-      return;
-    }
-
-    // Check session allows messaging. RESOLVED remains open for private
-    // Tending/listen-first conversation after Stage 4 closes.
-    if (session.status !== 'ACTIVE') {
-      if (session.status === 'CREATED') {
-        const isCreator = await isSessionCreator(sessionId, user.id);
-        if (!isCreator) {
-          res.status(400).json({ error: 'Session is not active' });
-          return;
-        }
-      } else if (session.status !== 'INVITED' && session.status !== 'RESOLVED') {
-        res.status(400).json({ error: 'Session is not active' });
-        return;
-      }
-    }
-
-    // Get user's current stage progress
-    let progress = await prisma.stageProgress.findFirst({
-      where: {
-        sessionId,
-        userId: user.id,
-        status: { in: ['IN_PROGRESS', 'GATE_PENDING'] },
-      },
-      orderBy: { stage: 'desc' },
-    });
-
-    const currentStage = progress?.stage ?? 0;
-
-    let refiningNeedContext: { id: string; need: string; category?: string } | null = null;
-    if (currentStage === 3 && refiningNeedId) {
-      const vessel = await prisma.userVessel.findUnique({
-        where: { userId_sessionId: { userId: user.id, sessionId } },
-        select: { id: true },
-      });
-      const refiningNeed = vessel
-        ? await prisma.identifiedNeed.findFirst({
-            where: { id: refiningNeedId, vesselId: vessel.id },
-            select: { id: true, need: true, category: true },
-          })
-        : null;
-      if (!refiningNeed) {
-        res.status(400).json({ error: 'Invalid refiningNeedId' });
-        return;
-      }
-      refiningNeedContext = {
-        id: refiningNeed.id,
-        need: refiningNeed.need,
-        category: refiningNeed.category,
-      };
-    }
-
     // =========================================================================
-    // Save user message
+    // Admission: auth, validation, session/status gate, stage progress,
+    // refiningNeedId validation, and user-message persistence. Rejections are
+    // plain JSON — nothing SSE has been written at this point.
     // =========================================================================
-    const userMessage = await prisma.message.create({
-      data: {
-        sessionId,
-        senderId: user.id,
-        role: 'USER',
-        content,
-        stage: currentStage,
-        refiningNeedId: refiningNeedContext?.id ?? null,
-      },
-    });
-    await touchUserSessionActivity(sessionId, user.id, userMessage.timestamp);
-    getShowActivityStatus(user.id)
-      .then((showActivityStatus) => {
-        if (!showActivityStatus) return;
-        return publishSessionEvent(sessionId, 'partner.activity', {
-          activeAt: userMessage.timestamp.toISOString(),
-        }, user.id);
-      })
-      .catch((err) =>
-        logger.warn(`[sendMessageStream:${requestId}] Failed to publish partner activity:`, err)
-      );
-    logger.info(`[sendMessageStream:${requestId}] User message created: ${userMessage.id}`);
+    const admission = await admitStreamTurn({ requestId, req });
+    if (!admission.admitted) {
+      res.status(admission.status).json(admission.body);
+      return;
+    }
 
-    // Broadcast to Status Site
-    brainService.broadcastMessage(userMessage);
+    const {
+      user,
+      sessionId,
+      content,
+      session,
+      progress,
+      currentStage,
+      refiningNeedContext,
+      userMessage,
+    } = admission;
 
     // =========================================================================
     // Set up SSE headers
