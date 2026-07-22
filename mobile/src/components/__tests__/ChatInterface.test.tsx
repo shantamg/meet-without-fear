@@ -889,6 +889,46 @@ describe('ChatBubble', () => {
     expect(screen.queryByText('Queued system transition')).toBeNull();
   });
 
+  it('re-enters animation when its animation identity changes', () => {
+    // The identity-change block clears this row's per-mount animation
+    // bookkeeping, and the reveal must be decided against the cleared values.
+    // Reading them before the reset leaves a reconciled row stuck as plain
+    // text, which also strands the queue waiting for a completion callback.
+    const { rerender } = render(
+      <ChatBubble
+        message={{
+          id: 'identity-reset',
+          role: MessageRole.AI,
+          content: 'Reveal me again',
+          timestamp: new Date().toISOString(),
+          skipTypewriter: false,
+        }}
+        enableTypewriter
+        animationIdentity="identity-a"
+        onAnimationStart={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('typewriter-text')).toBeTruthy();
+
+    rerender(
+      <ChatBubble
+        message={{
+          id: 'identity-reset',
+          role: MessageRole.AI,
+          content: 'Reveal me again',
+          timestamp: new Date().toISOString(),
+          skipTypewriter: false,
+        }}
+        enableTypewriter
+        animationIdentity="identity-b"
+        onAnimationStart={jest.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('typewriter-text')).toBeTruthy();
+  });
+
   it('renders history messages immediately without animation', () => {
     render(
       <ChatBubble
