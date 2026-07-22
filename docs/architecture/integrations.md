@@ -53,11 +53,17 @@ status: living
   - SDK: `ably` (backend and mobile)
   - Auth: `ABLY_API_KEY` (backend only). Mobile fetches short-lived tokens from the backend via `GET /api/v1/auth/ably-token` (`mobile/src/lib/ably.ts` calls the API client with the relative path `'/auth/ably-token'`, which picks up the `/api/v1` base URL). The client prefers a full JWT `token` in the response over an Ably `tokenRequest` to avoid an extra round-trip.
   - Channel format: `meetwithoutfear:session:${sessionId}` and `meetwithoutfear:user:${userId}` (see `shared/src/dto/realtime.ts`)
-  - 47 event types (44 SessionEventType + 3 UserEventType) across session, user, empathy, and system events (added `session.abandoned`)
+  - 57 event types (54 `SessionEventType` + 3 `UserEventType`) across session, user, empathy, and system events
   - Audit stream channel: `ai-audit-stream` (when `ENABLE_AUDIT_STREAM=true`)
   - Fire-and-forget message patterns for non-blocking event publishing
   - Circuit breaker integration: `ablyCircuitBreaker` in `publishSessionEvent()` and `publishUserEvent()` — fast-fails when Ably is in OPEN state, records success/failure for state tracking
-  - Files: `backend/src/services/realtime.ts`, `shared/src/dto/realtime.ts` (channel names + event types)
+  - **Event payload contract**: `shared/src/contracts/realtime.ts` is the single source of truth for what each event carries. It maps every `SessionEventType` and `UserEventType` to a zod payload schema, in the same shape as the SSE contract in `shared/src/contracts/stream.ts`. Two tiers are derived from one shape declaration per event:
+    - Runtime schemas (`SESSION_EVENT_DATA_SCHEMAS`) use `.passthrough()`, so unknown keys are preserved rather than rejected — a newer backend can add a field without an older client dropping the event.
+    - `SessionEventPublishData<E>` is derived *without* passthrough, so backend publishers get excess-property checking: publishing an unknown event name or an unknown/misspelled key is a compile error.
+    - Most payload fields are optional, because several events have multiple publishers with materially different key sets (`partner.stage_completed` has five, `session.resolved` six). The key *set* is still exact, so typos are caught.
+  - Consumer boundary: mobile parses every incoming payload with `parseSessionEvent` / `parseUserEventData` before any handler sees it (`mobile/src/hooks/useRealtime.ts`). An unrecognised event *name* is not a failure — it falls back to envelope validation and is still delivered. Payloads are dropped only when they are not an object, when `sessionId` is missing or not a string, or when a declared field carries the wrong type.
+  - To add an event: add the name to `SessionEventType` and a shape to `SESSION_EVENT_SHAPES`. Compile-time assertions in `contracts/realtime.ts` and the conformance test in `shared/src/contracts/__tests__/realtime.contract.test.ts` fail if the union and the schema registry drift apart.
+  - Files: `backend/src/services/realtime.ts` (publishers), `shared/src/contracts/realtime.ts` (payload contract), `shared/src/dto/realtime.ts` (channel names + event type unions), `shared/src/testing/realtime-fixtures.ts` (recorded publisher payloads), `mobile/src/hooks/useRealtime.ts` (consumer boundary)
 
 **Voice Transcription:**
 - AssemblyAI - Real-time voice-to-text streaming
