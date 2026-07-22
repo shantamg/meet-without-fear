@@ -30,8 +30,20 @@ import {
 import { createStyles } from '../theme/styled';
 import { designFonts, useAppAppearance } from '../theme';
 import { useSpeech, useAutoSpeech } from '../hooks/useSpeech';
-import { getAnimationIdentity, isPreRegisteredAnimatedId } from '../utils/animationBridge';
 import { hasLinkedKeyboardController, KeyboardStickyComposer } from '../utils/keyboardController';
+import {
+  createLocalAnimationScope,
+  getAnimationIdentity,
+  getSeenAnimatedItemIds,
+  isPreRegisteredAnimatedId,
+} from '../lib/chat/render/animationIdentity';
+import {
+  isAtOrBeforeSeenBoundary as isAtOrBeforeSeenBoundaryPure,
+  resolveAnimationLock,
+  selectItemIdsToMarkSeen,
+  selectNextAnimatableIdentity,
+  shouldAnimateItem as shouldAnimateItemPure,
+} from '../lib/chat/render/animationQueue';
 
 // ============================================================================
 // Types
@@ -169,23 +181,6 @@ interface ChatInterfaceProps {
 const DEFAULT_EMPTY_TITLE = 'Start the Conversation';
 const DEFAULT_EMPTY_MESSAGE =
   "Share what's on your mind. I'm here to listen and help you work through it.";
-
-const seenAnimatedItemIdsByScope = new Map<string, Set<string>>();
-let localAnimationScopeCounter = 0;
-
-function createLocalAnimationScope(): string {
-  localAnimationScopeCounter += 1;
-  return `__local_chat_animation_scope_${localAnimationScopeCounter}`;
-}
-
-function getSeenAnimatedItemIds(scope: string): Set<string> {
-  let ids = seenAnimatedItemIdsByScope.get(scope);
-  if (!ids) {
-    ids = new Set<string>();
-    seenAnimatedItemIdsByScope.set(scope, ids);
-  }
-  return ids;
-}
 
 export function ChatInterface({
   sessionId,
@@ -556,62 +551,22 @@ export function ChatInterface({
     return listItems.findIndex((item) => item.id === lastSeenChatItemId);
   }, [listItems, lastSeenChatItemId]);
 
-  const isAtOrBeforeSeenBoundary = useCallback((item: ChatListItem, index: number) => {
-    if (lastSeenItemIndex >= 0 && index <= lastSeenItemIndex) {
-      return true;
-    }
+  const isAtOrBeforeSeenBoundary = useCallback((item: ChatListItem, index: number) => (
+    isAtOrBeforeSeenBoundaryPure(item, index, { lastSeenItemIndex, lastViewedAtTime })
+  ), [lastSeenItemIndex, lastViewedAtTime]);
 
-    if (lastViewedAtTime !== null && 'timestamp' in item && item.timestamp) {
-      const itemTime = new Date(item.timestamp).getTime();
-      if (Number.isFinite(itemTime) && itemTime <= lastViewedAtTime) {
-        return true;
-      }
-    }
-
-    return false;
-  }, [lastSeenItemIndex, lastViewedAtTime]);
-
-  const shouldAnimateItem = useCallback((item: ChatListItem, index: number) => {
-    if (isIndicator(item) || isValidationCard(item) || isCustomEmptyState(item)) return false;
-    const animationIdentity = getAnimationIdentity(item.id);
-    if (animatedItemIdsRef.current.has(item.id) || animatedItemIdsRef.current.has(animationIdentity)) return false;
-    if (seenAnimatedItemIdsRef.current.has(item.id) || seenAnimatedItemIdsRef.current.has(animationIdentity)) return false;
-    if (isPreRegisteredAnimatedId(item.id) || isPreRegisteredAnimatedId(animationIdentity)) return false;
-
-    if (isCustomCard(item)) {
-      if (isAtOrBeforeSeenBoundary(item, index)) return false;
-      return item.animate === true;
-    }
-
-    const message = item as ChatMessage;
-    if (message.role === MessageRole.USER) return false;
-    if (message.id.startsWith('optimistic-')) return false;
-    const wasPresentAtMount = mountSnapshotIdsRef.current.has(message.id);
-    // Anything present in the first rendered transcript is history for this
-    // screen open. Keep the unread separator if needed, but do not replay
-    // persisted messages one-by-one on entry; that makes restored sessions
-    // appear to load progressively and shifts the viewport.
-    if (wasPresentAtMount) return false;
-
-    // If the user has already replied after this assistant/system message,
-    // the message must be visible immediately. It is no longer a live pending
-    // animation candidate, and hiding it leaves blank transcript gaps.
-    for (let i = index + 1; i < listItems.length; i++) {
-      const laterItem = listItems[i];
-      if (isIndicator(laterItem) || isValidationCard(laterItem) || isCustomEmptyState(laterItem) || isCustomCard(laterItem)) continue;
-      if ((laterItem as ChatMessage).role === MessageRole.USER) {
-        return false;
-      }
-    }
-
-    // If there is no server read boundary yet, fall back to the original
-    // mount snapshot so loaded history does not animate on first render.
-    if (lastSeenItemIndex < 0 && lastViewedAtTime === null && mountSnapshotIdsRef.current.has(message.id)) {
-      return false;
-    }
-
-    return true;
-  }, [isAtOrBeforeSeenBoundary, lastSeenItemIndex, lastViewedAtTime, listItems]);
+  const shouldAnimateItem = useCallback((item: ChatListItem, index: number) => (
+    shouldAnimateItemPure(item, index, {
+      items: listItems,
+      animatedItemIds: animatedItemIdsRef.current,
+      seenAnimatedItemIds: seenAnimatedItemIdsRef.current,
+      mountSnapshotIds: mountSnapshotIdsRef.current,
+      lastSeenItemIndex,
+      lastViewedAtTime,
+      getAnimationIdentity,
+      isPreRegisteredAnimatedId,
+    })
+  ), [lastSeenItemIndex, lastViewedAtTime, listItems]);
 
   // Auto-speech: speak new AI messages when enabled
   useEffect(() => {
@@ -649,75 +604,30 @@ export function ChatInterface({
 
   // Find the OLDEST non-user message that should animate
   // Sequential animation: oldest to newest (top to bottom visually)
-  const nextAnimatableMessageId = useMemo(() => {
-    if (animatingItemId !== null) return null;
-
-    // listItems is sorted oldest first. Iterate forward to animate in
-    // chronological order.
-    for (let i = 0; i < listItems.length; i++) {
-      const item = listItems[i];
-      if (!shouldAnimateItem(item, i)) continue;
-
-      // Skip if a user message exists after this AI message chronologically
-      // (user already saw and responded — no need to animate)
-      let hasUserResponseAfter = false;
-      for (let j = i + 1; j < listItems.length; j++) {
-        const laterItem = listItems[j];
-        if (isIndicator(laterItem) || isValidationCard(laterItem) || isCustomEmptyState(laterItem) || isCustomCard(laterItem)) continue;
-        if ((laterItem as ChatMessage).role === MessageRole.USER) {
-          hasUserResponseAfter = true;
-          break;
-        }
-      }
-      if (hasUserResponseAfter) continue;
-      return getAnimationIdentity(item.id);
-    }
-    return null;
-  }, [listItems, animatingItemId, shouldAnimateItem]);
+  const nextAnimatableMessageId = useMemo(() => selectNextAnimatableIdentity(listItems, {
+    animatingItemId,
+    shouldAnimate: shouldAnimateItem,
+    getAnimationIdentity,
+  }), [listItems, animatingItemId, shouldAnimateItem]);
 
   // Once a non-user chat item renders in full, it should never be eligible for
   // a later typewriter pass. This prevents refetches/status changes after
   // button-only actions from replaying older visible messages one by one.
   useEffect(() => {
-    if (animatingItemId !== null) {
-      const animatingIndex = listItems.findIndex((item) => getAnimationIdentity(item.id) === animatingItemId);
-      const animatingItem = animatingIndex >= 0 ? listItems[animatingIndex] : null;
-
-      if (animatingItem && !isIndicator(animatingItem) && !isValidationCard(animatingItem) && !isCustomEmptyState(animatingItem) && !isCustomCard(animatingItem)) {
-        const message = animatingItem as ChatMessage;
-        const hasUserResponseAfter = listItems.slice(animatingIndex + 1).some((laterItem) => {
-          if (isIndicator(laterItem) || isValidationCard(laterItem) || isCustomEmptyState(laterItem) || isCustomCard(laterItem)) return false;
-          return (laterItem as ChatMessage).role === MessageRole.USER;
-        });
-
-        if (message.status !== 'streaming' && hasUserResponseAfter) {
-          markItemAnimationSeen(animatingItemId);
-          setAnimatingItemId(null);
-        }
-      } else if (!animatingItem) {
-        setAnimatingItemId(null);
+    const lock = resolveAnimationLock(listItems, { animatingItemId, getAnimationIdentity });
+    if (lock.action !== 'keep') {
+      if (lock.action === 'release-and-mark-seen' && animatingItemId !== null) {
+        markItemAnimationSeen(animatingItemId);
       }
+      setAnimatingItemId(null);
     }
 
-    listItems.forEach((item, index) => {
-      if (isIndicator(item) || isValidationCard(item) || isCustomEmptyState(item)) return;
-      const animationIdentity = getAnimationIdentity(item.id);
-      if (animationIdentity === nextAnimatableMessageId || animationIdentity === animatingItemId) return;
-
-      if (isCustomCard(item)) {
-        if (item.animate === true && !shouldAnimateItem(item, index)) {
-          markItemAnimationSeen(item.id);
-        }
-        return;
-      }
-
-      const message = item as ChatMessage;
-      if (message.role === MessageRole.USER) return;
-      if (message.id.startsWith('optimistic-')) return;
-      if (!shouldAnimateItem(message, index)) {
-        markItemAnimationSeen(message.id);
-      }
-    });
+    selectItemIdsToMarkSeen(listItems, {
+      animatingItemId,
+      nextAnimatableIdentity: nextAnimatableMessageId,
+      shouldAnimate: shouldAnimateItem,
+      getAnimationIdentity,
+    }).forEach(markItemAnimationSeen);
   }, [listItems, nextAnimatableMessageId, animatingItemId, shouldAnimateItem, markItemAnimationSeen]);
 
   // Notify parent when typewriter state changes
