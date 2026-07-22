@@ -6,12 +6,13 @@
  */
 
 import React from 'react';
-import { StyleSheet, Text } from 'react-native';
-import { screen, fireEvent, waitFor } from '@testing-library/react-native';
+import { FlatList, StyleSheet, Text } from 'react-native';
+import { act, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import { render } from '../../utils/test-utils';
 import { ChatInterface } from '../ChatInterface';
 import { ChatBubble } from '../ChatBubble';
 import { MessageDTO, MessageRole, Stage } from '@meet-without-fear/shared';
+import { bridgeAnimatedId } from '../../utils/animationBridge';
 
 // ============================================================================
 // Mocks
@@ -36,11 +37,22 @@ jest.mock('../../hooks/useSpeech', () => ({
   }),
 }));
 
+/**
+ * Every text a typewriter has been mounted for, in order. A re-render does not
+ * append; only a fresh mount does, which is how the tests below tell a stable
+ * row apart from one that was remounted and re-animated.
+ */
+const mockTypewriterMounts: string[] = [];
+
 jest.mock('../TypewriterText', () => {
   const React = require('react');
   const { Text } = require('react-native');
   return {
     TypewriterText: ({ text, onComplete }: { text: string; onComplete?: () => void }) => {
+      React.useEffect(() => {
+        mockTypewriterMounts.push(text);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, []);
       React.useEffect(() => {
         if (text.includes('[hold-animation]')) return;
         onComplete?.();
@@ -72,6 +84,10 @@ function createMockMessage(overrides: Partial<MessageDTO> = {}): MessageDTO & { 
 // ============================================================================
 // Tests
 // ============================================================================
+
+beforeEach(() => {
+  mockTypewriterMounts.length = 0;
+});
 
 describe('ChatInterface', () => {
   const mockOnSendMessage = jest.fn();
@@ -309,6 +325,338 @@ describe('ChatInterface', () => {
         const animatedTexts = screen.queryAllByTestId('typewriter-text').map((node) => node.props.children);
         expect(animatedTexts).not.toContain('Second AI response');
       });
+    });
+  });
+
+  describe('History never animates', () => {
+    function historyTranscript(baseTime: number) {
+      return [
+        createMockMessage({
+          id: 'history-user-1',
+          role: MessageRole.USER,
+          content: 'Opening turn',
+          timestamp: new Date(baseTime).toISOString(),
+        }),
+        createMockMessage({
+          id: 'history-ai-1',
+          role: MessageRole.AI,
+          content: 'First persisted reply',
+          timestamp: new Date(baseTime + 1000).toISOString(),
+        }),
+        createMockMessage({
+          id: 'history-user-2',
+          role: MessageRole.USER,
+          content: 'Second turn',
+          timestamp: new Date(baseTime + 2000).toISOString(),
+        }),
+        createMockMessage({
+          id: 'history-ai-2',
+          role: MessageRole.AI,
+          content: 'Second persisted reply',
+          timestamp: new Date(baseTime + 3000).toISOString(),
+        }),
+      ];
+    }
+
+    it('starts zero typewriters when a persisted transcript is opened', () => {
+      const baseTime = new Date('2026-06-03T08:00:00.000Z').getTime();
+
+      render(
+        <ChatInterface
+          sessionId="history-open-session"
+          messages={historyTranscript(baseTime)}
+          onSendMessage={mockOnSendMessage}
+          lastViewedAt={new Date(baseTime + 5000).toISOString()}
+        />
+      );
+
+      expect(screen.getByText('First persisted reply')).toBeTruthy();
+      expect(screen.getByText('Second persisted reply')).toBeTruthy();
+      expect(mockTypewriterMounts).toEqual([]);
+    });
+
+    it('starts zero typewriters when older history is paged in', () => {
+      const baseTime = new Date('2026-06-03T09:00:00.000Z').getTime();
+      const recent = historyTranscript(baseTime);
+      const older = [
+        createMockMessage({
+          id: 'paged-ai',
+          role: MessageRole.AI,
+          content: 'Paged-in older reply',
+          timestamp: new Date(baseTime - 10000).toISOString(),
+        }),
+        createMockMessage({
+          id: 'paged-user',
+          role: MessageRole.USER,
+          content: 'Paged-in older turn',
+          timestamp: new Date(baseTime - 9000).toISOString(),
+        }),
+      ];
+
+      const { rerender } = render(
+        <ChatInterface
+          sessionId="history-page-session"
+          messages={recent}
+          onSendMessage={mockOnSendMessage}
+          lastViewedAt={new Date(baseTime + 5000).toISOString()}
+        />
+      );
+      mockTypewriterMounts.length = 0;
+
+      rerender(
+        <ChatInterface
+          sessionId="history-page-session"
+          messages={[...older, ...recent]}
+          onSendMessage={mockOnSendMessage}
+          lastViewedAt={new Date(baseTime + 5000).toISOString()}
+        />
+      );
+
+      expect(screen.getByText('Paged-in older reply')).toBeTruthy();
+      expect(mockTypewriterMounts).toEqual([]);
+    });
+
+    it('still animates a genuinely new reply that arrives after history', async () => {
+      const baseTime = new Date('2026-06-03T10:00:00.000Z').getTime();
+      const history = historyTranscript(baseTime);
+
+      const { rerender } = render(
+        <ChatInterface
+          sessionId="history-then-live-session"
+          messages={history}
+          onSendMessage={mockOnSendMessage}
+          lastViewedAt={new Date(baseTime + 5000).toISOString()}
+        />
+      );
+      expect(mockTypewriterMounts).toEqual([]);
+
+      rerender(
+        <ChatInterface
+          sessionId="history-then-live-session"
+          messages={[
+            ...history,
+            createMockMessage({
+              id: 'live-user',
+              role: MessageRole.USER,
+              content: 'A new question',
+              timestamp: new Date(baseTime + 6000).toISOString(),
+            }),
+            createMockMessage({
+              id: 'live-ai',
+              role: MessageRole.AI,
+              content: 'A genuinely new reply',
+              timestamp: new Date(baseTime + 7000).toISOString(),
+            }),
+          ]}
+          onSendMessage={mockOnSendMessage}
+          lastViewedAt={new Date(baseTime + 5000).toISOString()}
+        />
+      );
+
+      await waitFor(() => {
+        expect(mockTypewriterMounts).toEqual(['A genuinely new reply']);
+      });
+    });
+  });
+
+  describe('Temp-to-server identity', () => {
+    it('keeps the FlatList key stable when a streaming id is reconciled', () => {
+      const baseTime = new Date('2026-06-01T10:00:00.000Z').getTime();
+      const userMessage = createMockMessage({
+        id: 'identity-user',
+        role: MessageRole.USER,
+        content: 'Tell me more',
+        timestamp: new Date(baseTime).toISOString(),
+      });
+      const streaming = createMockMessage({
+        id: 'streaming-identity-1',
+        role: MessageRole.AI,
+        content: 'Streamed reply',
+        timestamp: new Date(baseTime + 1000).toISOString(),
+      });
+
+      const { rerender, UNSAFE_getByType } = render(
+        <ChatInterface
+          sessionId="identity-session"
+          messages={[userMessage, streaming]}
+          onSendMessage={mockOnSendMessage}
+          skipInitialHistory
+        />
+      );
+
+      const keyBefore = UNSAFE_getByType(FlatList).props.keyExtractor(streaming);
+
+      // The stream layer aliases the persisted id back onto the id the row is
+      // already rendering under, then the cache swaps the message id.
+      bridgeAnimatedId('streaming-identity-1', 'identity-server-uuid');
+      const reconciled = { ...streaming, id: 'identity-server-uuid' };
+
+      rerender(
+        <ChatInterface
+          sessionId="identity-session"
+          messages={[userMessage, reconciled]}
+          onSendMessage={mockOnSendMessage}
+          skipInitialHistory
+        />
+      );
+
+      const keyAfter = UNSAFE_getByType(FlatList).props.keyExtractor(reconciled);
+
+      expect(keyBefore).toBe('streaming-identity-1');
+      expect(keyAfter).toBe(keyBefore);
+    });
+
+    it('does not replay the typewriter after the id is reconciled', async () => {
+      const baseTime = new Date('2026-06-01T11:00:00.000Z').getTime();
+      const userMessage = createMockMessage({
+        id: 'replay-user',
+        role: MessageRole.USER,
+        content: 'Go on',
+        timestamp: new Date(baseTime).toISOString(),
+      });
+      const streaming = createMockMessage({
+        id: 'streaming-replay-1',
+        role: MessageRole.AI,
+        content: 'Reconciled reply',
+        timestamp: new Date(baseTime + 1000).toISOString(),
+      });
+
+      const { rerender } = render(
+        <ChatInterface
+          sessionId="replay-session"
+          messages={[userMessage]}
+          onSendMessage={mockOnSendMessage}
+        />
+      );
+
+      // The reply streams in under its temporary id and animates exactly once.
+      rerender(
+        <ChatInterface
+          sessionId="replay-session"
+          messages={[userMessage, streaming]}
+          onSendMessage={mockOnSendMessage}
+        />
+      );
+
+      await waitFor(() => {
+        expect(mockTypewriterMounts).toEqual(['Reconciled reply']);
+      });
+      mockTypewriterMounts.length = 0;
+
+      bridgeAnimatedId('streaming-replay-1', 'replay-server-uuid');
+
+      rerender(
+        <ChatInterface
+          sessionId="replay-session"
+          messages={[userMessage, { ...streaming, id: 'replay-server-uuid' }]}
+          onSendMessage={mockOnSendMessage}
+        />
+      );
+
+      expect(screen.getByText('Reconciled reply')).toBeTruthy();
+      expect(mockTypewriterMounts).toEqual([]);
+    });
+  });
+
+  describe('Scroll anchoring', () => {
+    const scrollEvent = (distanceFromBottom: number) => ({
+      nativeEvent: {
+        contentOffset: { y: 2000 - 600 - distanceFromBottom },
+        contentSize: { height: 2000, width: 400 },
+        layoutMeasurement: { height: 600, width: 400 },
+      },
+    });
+
+    function renderScrollableTranscript() {
+      const baseTime = new Date('2026-06-02T09:00:00.000Z').getTime();
+      const messages = Array.from({ length: 6 }, (_, i) =>
+        createMockMessage({
+          id: `scroll-${i}`,
+          role: i % 2 === 0 ? MessageRole.USER : MessageRole.AI,
+          content: `Message ${i}`,
+          timestamp: new Date(baseTime + i * 1000).toISOString(),
+        })
+      );
+
+      const view = render(
+        <ChatInterface
+          sessionId="scroll-session"
+          messages={messages}
+          onSendMessage={mockOnSendMessage}
+          lastSeenChatItemId={null}
+        />
+      );
+
+      return { ...view, messages };
+    }
+
+    /**
+     * Scrolls are deferred through requestAnimationFrame plus a ladder of retry
+     * timers, and mounting schedules its own ladder. Drain both so the
+     * assertions only see scrolls caused by the event under test.
+     */
+    function drainScrollTimers() {
+      act(() => {
+        jest.advanceTimersByTime(1000);
+      });
+    }
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('does not scroll a reader who has scrolled up while content grows', () => {
+      const scrollToOffset = jest.spyOn(FlatList.prototype, 'scrollToOffset');
+      const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd');
+
+      try {
+        renderScrollableTranscript();
+        drainScrollTimers();
+
+        const list = screen.getByTestId('chat-message-list');
+
+        // The reader scrolls well away from the bottom.
+        fireEvent.scroll(list, scrollEvent(900));
+        scrollToOffset.mockClear();
+        scrollToEnd.mockClear();
+
+        // Streamed characters grow the content height without adding an item.
+        fireEvent(list, 'contentSizeChange', 400, 2100);
+        fireEvent(list, 'contentSizeChange', 400, 2200);
+        fireEvent(list, 'contentSizeChange', 400, 2400);
+        drainScrollTimers();
+
+        expect(scrollToOffset).not.toHaveBeenCalled();
+        expect(scrollToEnd).not.toHaveBeenCalled();
+      } finally {
+        scrollToOffset.mockRestore();
+        scrollToEnd.mockRestore();
+      }
+    });
+
+    it('follows content growth for a reader still at the bottom', () => {
+      const scrollToOffset = jest.spyOn(FlatList.prototype, 'scrollToOffset');
+
+      try {
+        renderScrollableTranscript();
+        drainScrollTimers();
+
+        const list = screen.getByTestId('chat-message-list');
+
+        fireEvent.scroll(list, scrollEvent(0));
+        scrollToOffset.mockClear();
+
+        fireEvent(list, 'contentSizeChange', 400, 2100);
+        drainScrollTimers();
+
+        expect(scrollToOffset).toHaveBeenCalled();
+      } finally {
+        scrollToOffset.mockRestore();
+      }
     });
   });
 
