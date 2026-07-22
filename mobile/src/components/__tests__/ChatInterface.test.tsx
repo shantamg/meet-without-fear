@@ -6,11 +6,12 @@
  */
 
 import React from 'react';
-import { FlatList, StyleSheet, Text } from 'react-native';
+import { ActivityIndicator, FlatList, StyleSheet, Text } from 'react-native';
 import { act, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import { render } from '../../utils/test-utils';
 import { ChatInterface } from '../ChatInterface';
 import { ChatBubble } from '../ChatBubble';
+import { EmotionSlider } from '../EmotionSlider';
 import { MessageDTO, MessageRole, Stage } from '@meet-without-fear/shared';
 import { bridgeAnimatedId } from '../../utils/animationBridge';
 
@@ -103,8 +104,8 @@ describe('ChatInterface', () => {
         createMockMessage({ id: '2', role: MessageRole.AI, content: 'Hi there' }),
       ];
 
-      // Pass lastSeenChatItemId={null} to mark all messages as "history" (no typewriter animation)
-      render(<ChatInterface messages={messages} onSendMessage={mockOnSendMessage} lastSeenChatItemId={null} />);
+      // Pass readBoundary={{ lastSeenChatItemId: null }} to mark all messages as "history" (no typewriter animation)
+      render(<ChatInterface messages={messages} onSendMessage={mockOnSendMessage} readBoundary={{ lastSeenChatItemId: null }} />);
 
       expect(screen.getByText('Hello')).toBeTruthy();
       expect(screen.getByText('Hi there')).toBeTruthy();
@@ -224,7 +225,7 @@ describe('ChatInterface', () => {
         <ChatInterface
           messages={[]}
           onSendMessage={mockOnSendMessage}
-          renderAboveInput={() => <Text testID="guided-panel">Guided action</Text>}
+          slots={{ aboveInput: () => <Text testID="guided-panel">Guided action</Text> }}
         />
       );
 
@@ -328,6 +329,131 @@ describe('ChatInterface', () => {
     });
   });
 
+  describe('Grouped props', () => {
+    it('hides the emotion slider when no emotionSlider group is passed', () => {
+      render(<ChatInterface messages={[]} onSendMessage={mockOnSendMessage} />);
+
+      expect(screen.queryByTestId('chat-emotion-slider')).toBeNull();
+    });
+
+    it('shows the emotion slider whenever the group is passed', () => {
+      render(
+        <ChatInterface
+          messages={[]}
+          onSendMessage={mockOnSendMessage}
+          emotionSlider={{ onChange: jest.fn() }}
+        />
+      );
+
+      expect(screen.getByTestId('chat-emotion-slider')).toBeTruthy();
+    });
+
+    it('defaults the emotion value to 5 and compact to false', () => {
+      const { UNSAFE_getByType } = render(
+        <ChatInterface
+          messages={[]}
+          onSendMessage={mockOnSendMessage}
+          emotionSlider={{ onChange: jest.fn() }}
+        />
+      );
+
+      const slider = UNSAFE_getByType(EmotionSlider);
+      expect(slider.props.value).toBe(5);
+      expect(slider.props.compact).toBe(false);
+    });
+
+    it('passes the supplied emotion value, compact flag, and callbacks through', () => {
+      const onChange = jest.fn();
+      const onHighEmotion = jest.fn();
+
+      const { UNSAFE_getByType } = render(
+        <ChatInterface
+          messages={[]}
+          onSendMessage={mockOnSendMessage}
+          emotionSlider={{ value: 8, onChange, onHighEmotion, compact: true }}
+        />
+      );
+
+      const slider = UNSAFE_getByType(EmotionSlider);
+      expect(slider.props.value).toBe(8);
+      expect(slider.props.compact).toBe(true);
+      expect(slider.props.onChange).toBe(onChange);
+      expect(slider.props.onHighEmotion).toBe(onHighEmotion);
+    });
+
+    it('renders no history spinner when pagination omits isLoadingMore', () => {
+      const { UNSAFE_queryAllByType } = render(
+        <ChatInterface
+          messages={[createMockMessage({ id: '1', content: 'Only message' })]}
+          onSendMessage={mockOnSendMessage}
+          pagination={{ onLoadMore: jest.fn() }}
+        />
+      );
+
+      expect(UNSAFE_queryAllByType(ActivityIndicator)).toHaveLength(0);
+    });
+
+    it('renders the history spinner when pagination reports a load in flight', () => {
+      const { UNSAFE_queryAllByType } = render(
+        <ChatInterface
+          messages={[createMockMessage({ id: '1', content: 'Only message' })]}
+          onSendMessage={mockOnSendMessage}
+          pagination={{ onLoadMore: jest.fn(), isLoadingMore: true }}
+        />
+      );
+
+      expect(UNSAFE_queryAllByType(ActivityIndicator).length).toBeGreaterThan(0);
+    });
+
+    it('renders validation cards supplied through the validation group', () => {
+      render(
+        <ChatInterface
+          messages={[]}
+          onSendMessage={mockOnSendMessage}
+          validation={{
+            cards: [
+              {
+                type: 'validation-card',
+                id: 'card-1',
+                timestamp: new Date().toISOString(),
+                partnerName: 'Sam',
+                empathyContent: 'You felt unheard.',
+                status: 'pending',
+                attemptId: 'attempt-1',
+              },
+            ],
+          }}
+        />
+      );
+
+      expect(screen.getByTestId('validation-card-card-1')).toBeTruthy();
+    });
+
+    it('renders composer affordances supplied through the composer group', () => {
+      render(
+        <ChatInterface
+          messages={[]}
+          onSendMessage={mockOnSendMessage}
+          composer={{ failedMessage: 'Message that failed to send' }}
+        />
+      );
+
+      expect(screen.getByTestId('chat-input').props.value).toBe('Message that failed to send');
+    });
+
+    it('renders the belowChat slot inside the transcript', () => {
+      render(
+        <ChatInterface
+          messages={[]}
+          onSendMessage={mockOnSendMessage}
+          slots={{ belowChat: () => <Text testID="below-chat-slot">Below chat</Text> }}
+        />
+      );
+
+      expect(screen.getByTestId('below-chat-slot')).toBeTruthy();
+    });
+  });
+
   describe('History never animates', () => {
     function historyTranscript(baseTime: number) {
       return [
@@ -366,7 +492,7 @@ describe('ChatInterface', () => {
           sessionId="history-open-session"
           messages={historyTranscript(baseTime)}
           onSendMessage={mockOnSendMessage}
-          lastViewedAt={new Date(baseTime + 5000).toISOString()}
+          readBoundary={{ lastViewedAt: new Date(baseTime + 5000).toISOString() }}
         />
       );
 
@@ -398,7 +524,7 @@ describe('ChatInterface', () => {
           sessionId="history-page-session"
           messages={recent}
           onSendMessage={mockOnSendMessage}
-          lastViewedAt={new Date(baseTime + 5000).toISOString()}
+          readBoundary={{ lastViewedAt: new Date(baseTime + 5000).toISOString() }}
         />
       );
       mockTypewriterMounts.length = 0;
@@ -408,7 +534,7 @@ describe('ChatInterface', () => {
           sessionId="history-page-session"
           messages={[...older, ...recent]}
           onSendMessage={mockOnSendMessage}
-          lastViewedAt={new Date(baseTime + 5000).toISOString()}
+          readBoundary={{ lastViewedAt: new Date(baseTime + 5000).toISOString() }}
         />
       );
 
@@ -425,7 +551,7 @@ describe('ChatInterface', () => {
           sessionId="history-then-live-session"
           messages={history}
           onSendMessage={mockOnSendMessage}
-          lastViewedAt={new Date(baseTime + 5000).toISOString()}
+          readBoundary={{ lastViewedAt: new Date(baseTime + 5000).toISOString() }}
         />
       );
       expect(mockTypewriterMounts).toEqual([]);
@@ -449,7 +575,7 @@ describe('ChatInterface', () => {
             }),
           ]}
           onSendMessage={mockOnSendMessage}
-          lastViewedAt={new Date(baseTime + 5000).toISOString()}
+          readBoundary={{ lastViewedAt: new Date(baseTime + 5000).toISOString() }}
         />
       );
 
@@ -583,7 +709,7 @@ describe('ChatInterface', () => {
           sessionId="scroll-session"
           messages={messages}
           onSendMessage={mockOnSendMessage}
-          lastSeenChatItemId={null}
+          readBoundary={{ lastSeenChatItemId: null }}
         />
       );
 
@@ -683,8 +809,8 @@ describe('ChatBubble', () => {
       createMockMessage({ id: '1', role: MessageRole.USER, content: 'User message' }),
     ];
 
-    // Pass lastSeenChatItemId={null} to mark all messages as "history" (no typewriter animation)
-    render(<ChatInterface messages={messages} onSendMessage={jest.fn()} lastSeenChatItemId={null} />);
+    // Pass readBoundary={{ lastSeenChatItemId: null }} to mark all messages as "history" (no typewriter animation)
+    render(<ChatInterface messages={messages} onSendMessage={jest.fn()} readBoundary={{ lastSeenChatItemId: null }} />);
 
     const bubble = screen.getByTestId('chat-bubble-1');
     expect(bubble).toBeTruthy();
@@ -695,8 +821,8 @@ describe('ChatBubble', () => {
       createMockMessage({ id: '1', role: MessageRole.AI, content: 'AI message' }),
     ];
 
-    // Pass lastSeenChatItemId={null} to mark all messages as "history" (no typewriter animation)
-    render(<ChatInterface messages={messages} onSendMessage={jest.fn()} lastSeenChatItemId={null} />);
+    // Pass readBoundary={{ lastSeenChatItemId: null }} to mark all messages as "history" (no typewriter animation)
+    render(<ChatInterface messages={messages} onSendMessage={jest.fn()} readBoundary={{ lastSeenChatItemId: null }} />);
 
     const bubble = screen.getByTestId('chat-bubble-1');
     expect(bubble).toBeTruthy();
@@ -801,7 +927,7 @@ describe('ChatBubble', () => {
         ]}
         onSendMessage={jest.fn()}
         sessionId="initial-unread-history-test"
-        lastViewedAt={new Date(baseTime).toISOString()}
+        readBoundary={{ lastViewedAt: new Date(baseTime).toISOString() }}
       />
     );
 

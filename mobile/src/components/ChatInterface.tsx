@@ -94,6 +94,63 @@ const auxiliaryControlsLayoutAnimation = {
   },
 };
 
+/** Emotion slider shown above the composer. Omit the whole object to hide it. */
+export interface ChatEmotionSliderProps {
+  value?: number;
+  onChange: (value: number) => void;
+  onHighEmotion?: (value: number) => void;
+  compact?: boolean;
+}
+
+/** Older-history paging. Omit to disable paging entirely. */
+export interface ChatPaginationProps {
+  onLoadMore: () => void;
+  hasMore?: boolean;
+  isLoadingMore?: boolean;
+}
+
+/** Where the reader had got to, used to decide what counts as history. */
+export interface ChatReadBoundaryProps {
+  /** ID of the last chat item the user has seen - used to show "New messages" separator */
+  lastSeenChatItemId?: string | null;
+  /** Server-backed timestamp from before this screen marked the session viewed. */
+  lastViewedAt?: string | null;
+}
+
+/** Inline empathy-validation cards and their two explicit responses. */
+export interface ChatValidationProps {
+  /** Validation cards to render inline (e.g., partner's empathy attempt for validation) */
+  cards?: ChatValidationCardItem[];
+  /** Callback when user taps "Yes, mostly" on a validation card */
+  onValidateAccurate?: () => void;
+  /** Callback when user taps "Not quite yet" on a validation card */
+  onValidateNotQuite?: () => void;
+}
+
+/** Caller-supplied render slots around the transcript and composer. */
+export interface ChatSlotProps {
+  /** Render guided action content after the input so chat remains attached to the transcript. */
+  aboveInput?: () => React.ReactNode;
+  /** Render content below the input area (e.g., persistent review affordances) */
+  belowInput?: () => React.ReactNode;
+  /** Render content above the emotion slider / input area (e.g., inline cards) */
+  belowChat?: () => React.ReactNode;
+  /** Render extra content below a message bubble (e.g., draft cards in refinement chat) */
+  messageExtra?: (message: ChatMessage) => React.ReactNode;
+}
+
+/** Composer affordances that are not about sending the message itself. */
+export interface ChatComposerProps {
+  /** Optional voice press handler -- passed through to ChatInput; renders mic button when provided */
+  onVoicePress?: () => void;
+  /** Content of a failed message to restore to the input field */
+  failedMessage?: string | null;
+  /** Pre-fill the input with provided text and focus it. */
+  prefillText?: string | null;
+  /** Callback invoked once a prefill has been applied. */
+  onPrefillConsumed?: () => void;
+}
+
 interface ChatInterfaceProps {
   /** Session ID - used for persistent animation state tracking across remounts */
   sessionId?: string;
@@ -121,24 +178,8 @@ interface ChatInterfaceProps {
   hideInput?: boolean;
   emptyStateTitle?: string;
   emptyStateMessage?: string;
-  showEmotionSlider?: boolean;
-  emotionValue?: number;
-  onEmotionChange?: (value: number) => void;
-  onHighEmotion?: (value: number) => void;
-  compactEmotionSlider?: boolean;
-  /** Render guided action content after the input so chat remains attached to the transcript. */
-  renderAboveInput?: () => React.ReactNode;
-  /** Render content below the input area (e.g., persistent review affordances) */
-  renderBelowInput?: () => React.ReactNode;
-  /** Render content above the emotion slider / input area (e.g., inline cards) */
-  renderBelowChat?: () => React.ReactNode;
   /** Render card-shaped content in the chronological chat stream */
   customCards?: ChatCustomCardItem[];
-  /** Render extra content below a message bubble (e.g., draft cards in refinement chat) */
-  renderMessageExtra?: (message: ChatMessage) => React.ReactNode;
-  onLoadMore?: () => void;
-  hasMore?: boolean;
-  isLoadingMore?: boolean;
   /** Callback when the latest AI message's typewriter animation completes */
   onTypewriterComplete?: () => void;
   /** Callback to report if typewriter is currently animating */
@@ -147,24 +188,10 @@ interface ChatInterfaceProps {
   onInitialRenderReady?: () => void;
   /** Custom element to render when there are no messages (e.g., onboarding compact) */
   customEmptyState?: React.ReactNode;
-  /** Deprecated: ChatInterface now uses the actual keyboard frame instead of offset guessing. */
-  keyboardVerticalOffset?: number;
   /** Skip marking initial messages as history - animate them instead (e.g., after compact signing + mood check) */
   skipInitialHistory?: boolean;
   /** Partner's name for personalized messages */
   partnerName?: string;
-  /** Optional voice press handler -- passed through to ChatInput; renders mic button when provided */
-  onVoicePress?: () => void;
-  /** Content of a failed message to restore to the input field */
-  failedMessage?: string | null;
-  /** Pre-fill the input with provided text and focus it. */
-  prefillText?: string | null;
-  /** Callback invoked once a prefill has been applied. */
-  onPrefillConsumed?: () => void;
-  /** ID of the last chat item the user has seen - used to show "New messages" separator */
-  lastSeenChatItemId?: string | null;
-  /** Server-backed timestamp from before this screen marked the session viewed. */
-  lastViewedAt?: string | null;
   /** Callback when "Context shared" indicator is tapped - navigates to Sharing Status
    * @param timestamp - The timestamp of the shared context (for scrolling to it)
    */
@@ -173,12 +200,12 @@ interface ChatInterfaceProps {
     isFromMe?: boolean,
     indicatorType?: ChatIndicatorType,
   ) => void;
-  /** Validation cards to render inline (e.g., partner's empathy attempt for validation) */
-  validationCards?: ChatValidationCardItem[];
-  /** Callback when user taps "Yes, mostly" on a validation card */
-  onValidateAccurate?: () => void;
-  /** Callback when user taps "Not quite yet" on a validation card */
-  onValidateNotQuite?: () => void;
+  emotionSlider?: ChatEmotionSliderProps;
+  pagination?: ChatPaginationProps;
+  readBoundary?: ChatReadBoundaryProps;
+  validation?: ChatValidationProps;
+  slots?: ChatSlotProps;
+  composer?: ChatComposerProps;
 }
 
 // ============================================================================
@@ -200,36 +227,39 @@ export function ChatInterface({
   hideInput = false,
   emptyStateTitle = DEFAULT_EMPTY_TITLE,
   emptyStateMessage = DEFAULT_EMPTY_MESSAGE,
-  showEmotionSlider = false,
-  emotionValue = 5,
-  onEmotionChange,
-  onHighEmotion,
-  compactEmotionSlider = false,
-  renderAboveInput,
-  renderBelowInput,
-  renderBelowChat,
   customCards,
-  renderMessageExtra,
-  onLoadMore,
-  hasMore = false,
-  isLoadingMore = false,
   onTypewriterComplete,
   onTypewriterStateChange,
   onInitialRenderReady,
   customEmptyState,
   skipInitialHistory = false,
   partnerName,
-  lastSeenChatItemId,
-  lastViewedAt,
   onContextSharedPress,
-  validationCards,
-  onValidateAccurate,
-  onValidateNotQuite,
-  onVoicePress,
-  failedMessage,
-  prefillText,
-  onPrefillConsumed,
+  emotionSlider,
+  pagination,
+  readBoundary,
+  validation,
+  slots,
+  composer,
 }: ChatInterfaceProps) {
+  // Grouped props are unpacked here so the rest of the component — and every
+  // hook dependency list — still reads individual values with their original
+  // defaults. Passing a group is what enables the feature; the defaults inside
+  // it match what the flat props used to default to.
+  const { onLoadMore, hasMore = false, isLoadingMore = false } = pagination ?? {};
+  const { lastSeenChatItemId, lastViewedAt } = readBoundary ?? {};
+  const {
+    cards: validationCards,
+    onValidateAccurate,
+    onValidateNotQuite,
+  } = validation ?? {};
+  const {
+    aboveInput: renderAboveInput,
+    belowInput: renderBelowInput,
+    belowChat: renderBelowChat,
+    messageExtra: renderMessageExtra,
+  } = slots ?? {};
+  const { onVoicePress, failedMessage, prefillText, onPrefillConsumed } = composer ?? {};
   const styles = useStyles();
   const safeAreaInsets = useSafeAreaInsets();
   const flatListRef = useRef<FlatList<ChatListItem>>(null);
@@ -954,12 +984,12 @@ export function ChatInterface({
       style={[styles.bottomContainer, isKeyboardVisible && styles.bottomContainerKeyboardOpen]}
       onLayout={handleComposerLayout}
     >
-      {showEmotionSlider && onEmotionChange && (
+      {emotionSlider && (
         <EmotionSlider
-          value={emotionValue}
-          onChange={onEmotionChange}
-          onHighEmotion={onHighEmotion}
-          compact={compactEmotionSlider}
+          value={emotionSlider.value ?? 5}
+          onChange={emotionSlider.onChange}
+          onHighEmotion={emotionSlider.onHighEmotion}
+          compact={emotionSlider.compact ?? false}
           testID="chat-emotion-slider"
         />
       )}
