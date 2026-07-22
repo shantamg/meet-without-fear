@@ -50,6 +50,13 @@ export type TypewriterStep =
   | { kind: 'advance'; text: string; delayMs: number };
 
 /**
+ * The steps that actually change what is on screen. Callers that only handle
+ * the revealing cases — after breaking on `caught-up` — can name this instead
+ * of re-narrowing the union at every use.
+ */
+export type TypewriterRevealStep = Exclude<TypewriterStep, { kind: 'caught-up' }>;
+
+/**
  * Decide the next reveal step. `wordDelay` is the nominal budget per word; it
  * is spread across the word's characters so short and long words read at a
  * comparable speed.

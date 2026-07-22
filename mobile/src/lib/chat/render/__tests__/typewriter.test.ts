@@ -3,18 +3,19 @@ import {
   getCommonPrefixLength,
   getNextChunk,
   MIN_CHARACTER_DELAY_MS,
-  TypewriterStep,
+  TypewriterRevealStep,
 } from '../typewriter';
 
 const WORD_DELAY = 40;
 
 /**
- * Drive the reveal to completion, recording every step. `feed` decides what
- * text has "arrived" by the time each step runs, which is how we simulate
- * different network chunking over identical final text.
+ * Drive the reveal to completion, recording every step that changed what is on
+ * screen. `feed` decides what text has "arrived" by the time each step runs,
+ * which is how we simulate different network chunking over identical final
+ * text. The loop stops at `caught-up`, so that case never reaches the result.
  */
-function runReveal(feed: (stepIndex: number) => string): TypewriterStep[] {
-  const steps: TypewriterStep[] = [];
+function runReveal(feed: (stepIndex: number) => string): TypewriterRevealStep[] {
+  const steps: TypewriterRevealStep[] = [];
   let displayed = '';
 
   for (let i = 0; i < 500; i++) {
@@ -199,7 +200,7 @@ describe('computeTypewriterStep', () => {
       const resumed = runReveal(() => FULL);
 
       let displayed = midpoint;
-      const tail: TypewriterStep[] = [];
+      const tail: TypewriterRevealStep[] = [];
       for (let i = 0; i < 500; i++) {
         const step = computeTypewriterStep(displayed, FULL, WORD_DELAY);
         if (step.kind === 'caught-up') break;
