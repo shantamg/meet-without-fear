@@ -737,6 +737,21 @@ export async function publishSessionCreated(
 // ============================================================================
 
 /**
+ * The metadata tail of a `message.ai_response`, derived FROM the contract rather
+ * than declared alongside it.
+ *
+ * This matters: `metadata` is spread into the payload, and TypeScript does not
+ * excess-check properties introduced through a spread. If this were an inline
+ * literal type, a field added here would ship on the wire without ever touching
+ * the contract or the DTO. Deriving it means adding a field is impossible
+ * without adding it to `contracts/realtime.ts` first.
+ */
+type MessageAIResponseMetadata = Omit<
+  SessionEventPublishData<'message.ai_response'>,
+  'sessionId' | 'timestamp' | 'excludeUserId' | 'forUserId' | 'message'
+>;
+
+/**
  * Publish an AI response message via Ably for fire-and-forget message flow.
  * Called after background AI processing completes.
  *
@@ -749,12 +764,7 @@ export async function publishMessageAIResponse(
   sessionId: string,
   forUserId: string,
   message: MessageDTO,
-  metadata?: {
-    offerFeelHeardCheck?: boolean;
-    offerReadyToShare?: boolean;
-    proposedEmpathyStatement?: string | null;
-    expectingMore?: boolean;
-  }
+  metadata?: MessageAIResponseMetadata
 ): Promise<void> {
   const ably = getAbly();
 

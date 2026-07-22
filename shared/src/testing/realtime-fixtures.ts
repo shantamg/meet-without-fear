@@ -7,13 +7,24 @@
  * per variant, because that divergence is exactly what the contract has to
  * tolerate.
  *
- * These drive `contracts/__tests__/realtime.contract.test.ts`. If a publisher
- * changes its payload without the contract being updated, the conformance test
- * fails — that is the point.
+ * These drive `contracts/__tests__/realtime.contract.test.ts`.
  *
- * Payloads are shown POST-ENVELOPE: `publishSessionEvent` stamps `sessionId`,
- * `timestamp` and `excludeUserId` before spreading caller data, so every fixture
- * carries them the way the wire does.
+ * SCOPE, honestly stated: these fixtures are TRANSCRIBED, not captured, so they
+ * do not automatically track the publishers. A publisher that changes its payload
+ * without anyone updating this file will not fail these tests. The mechanical
+ * guarantee lives elsewhere — the backend typechecks its publish call sites
+ * against `SessionEventPublishData<E>`, derived from the same shapes, so a
+ * changed or misspelled key fails the BUILD. What these fixtures add on top is
+ * runtime proof that the recorded real-world payload variants — including the
+ * awkward ones (a Date where a string is expected, an ISO-string timestamp
+ * override, nullable content) — actually validate.
+ *
+ * Events documented below as having no publisher carry a synthetic envelope-only
+ * fixture, purely so the registry stays exhaustive.
+ *
+ * Payloads are shown POST-ENVELOPE: `publishSessionEvent` stamps `timestamp` and
+ * `excludeUserId` before spreading caller data and `sessionId` after it, so every
+ * fixture carries them the way the wire does.
  */
 
 import type { SessionEventType, UserEventType } from '../dto/realtime';

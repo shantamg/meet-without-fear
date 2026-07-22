@@ -400,18 +400,23 @@ describe('useRealtime', () => {
       );
     });
 
-    it('routes a memory suggestion from the user channel and drops a malformed one', async () => {
+    /** Renders the user-channel hook and returns its subscribe handler + client. */
+    const captureUserChannelHandler = async (
+      config: Parameters<typeof useUserSessionUpdates>[0]
+    ) => {
       const { getAblyClientSync } = jest.requireMock('../../lib/ably');
       const channel = getAblyClientSync().channels.get();
-      const onMemorySuggestion = jest.fn();
 
       const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false } },
       });
+      const refetchSpy = jest
+        .spyOn(queryClient, 'refetchQueries')
+        .mockResolvedValue(undefined as never);
       const wrapper = ({ children }: { children: React.ReactNode }) =>
         React.createElement(QueryClientProvider, { client: queryClient }, children);
 
-      renderHook(() => useUserSessionUpdates({ onMemorySuggestion }), { wrapper });
+      renderHook(() => useUserSessionUpdates(config), { wrapper });
       await act(async () => {
         await Promise.resolve();
         await Promise.resolve();
@@ -421,7 +426,12 @@ describe('useRealtime', () => {
         (args: unknown[]) => typeof args[0] === 'function'
       );
       if (!call) throw new Error('user channel handler was never registered');
-      const handler = call[0];
+      return { handler: call[0], refetchSpy };
+    };
+
+    it('routes a memory suggestion and drops a malformed one', async () => {
+      const onMemorySuggestion = jest.fn();
+      const { handler } = await captureUserChannelHandler({ onMemorySuggestion });
 
       act(() => {
         handler({
@@ -441,6 +451,23 @@ describe('useRealtime', () => {
       expect(onMemorySuggestion).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'mem-1', sessionId: 'session-123' })
       );
+    });
+
+    it('still refetches on a malformed session.updated instead of dropping it', async () => {
+      // The refetch path reads nothing off the payload, so a validation failure
+      // must not cost the user a refresh. This is the regression guard for that:
+      // it fails if the handler goes back to dropping malformed non-memory events.
+      const { handler, refetchSpy } = await captureUserChannelHandler({});
+
+      act(() => {
+        handler({ name: 'session.updated', data: { notASessionId: true } });
+      });
+
+      const refetchedKeys = refetchSpy.mock.calls.map((call) =>
+        JSON.stringify((call[0] as { queryKey: unknown }).queryKey)
+      );
+      expect(refetchedKeys).toHaveLength(2);
+      expect(refetchedKeys.join(' ')).toContain('sessions');
     });
 
     it('reports stage progress from a validated payload', async () => {

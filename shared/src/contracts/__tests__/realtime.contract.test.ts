@@ -47,11 +47,16 @@ describe('session realtime contract', () => {
       }
     });
 
-    it('every event has at least one recorded publisher payload', () => {
-      for (const [name, variants] of Object.entries(sessionEventFixtures)) {
-        expect(variants.length).toBeGreaterThan(0);
-        expect(`${name}`).toBeTruthy();
-      }
+    it('every event has at least one recorded payload variant', () => {
+      // Deliberately NOT called "publisher coverage": the fixtures are
+      // transcribed rather than captured, and events with no publisher carry a
+      // synthetic envelope-only entry. This asserts registry exhaustiveness
+      // only. The guarantee that publishers match these shapes is the backend
+      // typecheck against SessionEventPublishData<E>, not this test.
+      const empty = Object.entries(sessionEventFixtures)
+        .filter(([, variants]) => variants.length === 0)
+        .map(([name]) => name);
+      expect(empty).toEqual([]);
     });
   });
 

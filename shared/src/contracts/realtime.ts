@@ -116,13 +116,15 @@ const messageDto = () => opaqueObject<MessageDTO>('message');
 // ============================================================================
 
 /**
- * Fields `publishSessionEvent` stamps onto every session event before spreading
- * the caller's data.
+ * Fields `publishSessionEvent` stamps onto every session event.
  *
- * `timestamp` is `number | string`: the envelope sets `Date.now()`, but because
- * caller data is spread LAST it can be overridden — and one publisher does
- * exactly that. `controllers/sessions.ts` publishes `invitation.confirmed` with
- * an ISO string timestamp. Both forms are on the wire today.
+ * `timestamp` and `excludeUserId` are stamped BEFORE the caller's data is spread,
+ * so a publisher can override them. `timestamp` is therefore `number | string`:
+ * the envelope sets `Date.now()`, but `controllers/sessions.ts` publishes
+ * `invitation.confirmed` with an ISO string. Both forms are on the wire today.
+ *
+ * `sessionId` is stamped AFTER the spread and cannot be overridden — it has to
+ * match the channel the event is published to.
  */
 export const sessionEventEnvelopeShape = {
   sessionId: z.string(),
