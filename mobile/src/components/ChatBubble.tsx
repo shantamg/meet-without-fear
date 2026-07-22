@@ -3,7 +3,8 @@ import { View, Text, Animated, Easing, TouchableOpacity } from 'react-native';
 import { MessageRole, SharedContentDeliveryStatus } from '@meet-without-fear/shared';
 import {
   classifyChatBubble,
-  deriveBubbleAnimation,
+  deriveBubbleReveal,
+  deriveUserEntranceAnimation,
   getSharedContentStatusText,
   getSharedFrameLabel,
   isSharedFrameKind,
@@ -99,24 +100,11 @@ export function ChatBubble({
   const animationIdentityRef = useRef(animationIdentity ?? message.id);
   const userEntrancePlayedRef = useRef(false);
 
-  // Track whether this message is next to animate (callback is provided).
-  // Animatable live messages that are not next stay hidden so they do not pop
-  // in fully rendered before their queued animation turn.
-  const isNextToAnimate = onAnimationStart !== undefined;
-
-  const {
-    useTypewriter: shouldUseTypewriter,
-    useFadeIn: shouldUseFadeIn,
-    isFadeInActive: isFadeInAnimating,
-    isWaitingForTurn: isWaitingForAnimationTurn,
-    animateUserEntrance: shouldAnimateUserEntrance,
-  } = deriveBubbleAnimation({
+  // Independent of the reveal queue, so it is safe to evaluate before the
+  // identity-reset block below.
+  const shouldAnimateUserEntrance = deriveUserEntranceAnimation({
     kind,
     enableTypewriter,
-    skipTypewriter: message.skipTypewriter ?? false,
-    hasAnimated: hasAnimatedRef.current,
-    hasStarted: hasStartedRef.current,
-    isNextToAnimate,
     status: message.status,
     id: message.id,
   });
@@ -146,6 +134,27 @@ export function ChatBubble({
   onStartRef.current = onAnimationStart;
   onCompleteRef.current = onAnimationComplete;
   onProgressRef.current = onAnimationProgress;
+
+  // Track whether this message is next to animate (callback is provided).
+  // Animatable live messages that are not next stay hidden so they do not pop
+  // in fully rendered before their queued animation turn.
+  const isNextToAnimate = onAnimationStart !== undefined;
+
+  // Read AFTER the identity-reset block above: a row whose identity just
+  // changed must be judged fresh, not on the previous identity's history.
+  const {
+    useTypewriter: shouldUseTypewriter,
+    useFadeIn: shouldUseFadeIn,
+    isFadeInActive: isFadeInAnimating,
+    isWaitingForTurn: isWaitingForAnimationTurn,
+  } = deriveBubbleReveal({
+    kind,
+    enableTypewriter,
+    skipTypewriter: message.skipTypewriter ?? false,
+    hasAnimated: hasAnimatedRef.current,
+    hasStarted: hasStartedRef.current,
+    isNextToAnimate,
+  });
 
   // Handle fade-in animation for non-typewriter messages
   // Only starts when this message is next in the animation queue (onAnimationStart is provided)

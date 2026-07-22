@@ -58,7 +58,34 @@ export function isSharedFrameKind(kind: ChatBubbleKind): boolean {
   );
 }
 
-export interface BubbleAnimationInput {
+export interface UserEntranceInput {
+  kind: ChatBubbleKind;
+  /** Whether animation is enabled for this bubble at all. */
+  enableTypewriter: boolean;
+  status?: string;
+  id: string;
+}
+
+/**
+ * Whether the user's own turn should slide and fade in as it leaves the
+ * composer. This is deliberately independent of the reveal queue and of any
+ * per-mount animation bookkeeping: it depends only on whether the turn is still
+ * in flight, so the caller can evaluate it before that bookkeeping is settled.
+ */
+export function deriveUserEntranceAnimation({
+  kind,
+  enableTypewriter,
+  status,
+  id,
+}: UserEntranceInput): boolean {
+  return (
+    kind === 'user' &&
+    enableTypewriter &&
+    (status === 'sending' || id.startsWith(OPTIMISTIC_USER_ID_PREFIX))
+  );
+}
+
+export interface BubbleRevealInput {
   kind: ChatBubbleKind;
   /** Whether animation is enabled for this bubble at all. */
   enableTypewriter: boolean;
@@ -70,11 +97,9 @@ export interface BubbleAnimationInput {
   hasStarted: boolean;
   /** The queue has handed this row its turn (an onAnimationStart was supplied). */
   isNextToAnimate: boolean;
-  status?: string;
-  id: string;
 }
 
-export interface BubbleAnimationState {
+export interface BubbleRevealState {
   /** Reveal assistant prose character by character. */
   useTypewriter: boolean;
   /** Fade in non-assistant, non-user content. */
@@ -86,23 +111,24 @@ export interface BubbleAnimationState {
    * popping in fully formed ahead of the queue.
    */
   isWaitingForTurn: boolean;
-  /** Slide-and-fade the user's own turn as it leaves the composer. */
-  animateUserEntrance: boolean;
 }
 
 /**
- * Decide which animation, if any, a bubble should be running.
+ * Decide which reveal, if any, a bubble should be running.
+ *
+ * `hasAnimated` and `hasStarted` are per-mount bookkeeping that the caller
+ * resets when a row's animation identity changes, so this must be evaluated
+ * after any such reset — otherwise a row whose identity just changed would be
+ * judged on the previous identity's history.
  */
-export function deriveBubbleAnimation({
+export function deriveBubbleReveal({
   kind,
   enableTypewriter,
   skipTypewriter,
   hasAnimated,
   hasStarted,
   isNextToAnimate,
-  status,
-  id,
-}: BubbleAnimationInput): BubbleAnimationState {
+}: BubbleRevealInput): BubbleRevealState {
   const isUser = kind === 'user';
   const isAI = kind === 'ai';
   const isAnimatable = enableTypewriter && !skipTypewriter;
@@ -116,10 +142,6 @@ export function deriveBubbleAnimation({
     isFadeInActive: willFadeIn && !hasAnimated && isNextToAnimate,
     isWaitingForTurn:
       !isUser && isAnimatable && !hasAnimated && !isNextToAnimate && !hasStarted,
-    animateUserEntrance:
-      isUser &&
-      enableTypewriter &&
-      (status === 'sending' || id.startsWith(OPTIMISTIC_USER_ID_PREFIX)),
   };
 }
 

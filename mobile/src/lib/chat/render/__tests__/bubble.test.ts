@@ -1,15 +1,17 @@
 import { MessageRole } from '@meet-without-fear/shared';
 import {
-  BubbleAnimationInput,
+  BubbleRevealInput,
   ChatBubbleKind,
   classifyChatBubble,
-  deriveBubbleAnimation,
+  deriveBubbleReveal,
+  deriveUserEntranceAnimation,
   getSharedContentStatusText,
   getSharedFrameLabel,
   isSharedFrameKind,
+  UserEntranceInput,
 } from '../bubble';
 
-function animationInput(overrides: Partial<BubbleAnimationInput> = {}): BubbleAnimationInput {
+function revealInput(overrides: Partial<BubbleRevealInput> = {}): BubbleRevealInput {
   return {
     kind: 'ai',
     enableTypewriter: true,
@@ -17,9 +19,12 @@ function animationInput(overrides: Partial<BubbleAnimationInput> = {}): BubbleAn
     hasAnimated: false,
     hasStarted: false,
     isNextToAnimate: true,
-    id: 'msg-1',
     ...overrides,
   };
+}
+
+function entranceInput(overrides: Partial<UserEntranceInput> = {}): UserEntranceInput {
+  return { kind: 'user', enableTypewriter: true, id: 'msg-1', ...overrides };
 }
 
 describe('classifyChatBubble', () => {
@@ -56,9 +61,9 @@ describe('isSharedFrameKind', () => {
   });
 });
 
-describe('deriveBubbleAnimation', () => {
+describe('deriveBubbleReveal', () => {
   it('types out a live assistant message whose turn it is', () => {
-    const state = deriveBubbleAnimation(animationInput());
+    const state = deriveBubbleReveal(revealInput());
 
     expect(state.useTypewriter).toBe(true);
     expect(state.useFadeIn).toBe(false);
@@ -66,11 +71,11 @@ describe('deriveBubbleAnimation', () => {
   });
 
   it('never types out a user turn', () => {
-    expect(deriveBubbleAnimation(animationInput({ kind: 'user' })).useTypewriter).toBe(false);
+    expect(deriveBubbleReveal(revealInput({ kind: 'user' })).useTypewriter).toBe(false);
   });
 
   it('renders history instantly', () => {
-    const state = deriveBubbleAnimation(animationInput({ skipTypewriter: true }));
+    const state = deriveBubbleReveal(revealInput({ skipTypewriter: true }));
 
     expect(state.useTypewriter).toBe(false);
     expect(state.useFadeIn).toBe(false);
@@ -78,14 +83,14 @@ describe('deriveBubbleAnimation', () => {
   });
 
   it('renders instantly when animation is disabled outright', () => {
-    const state = deriveBubbleAnimation(animationInput({ enableTypewriter: false }));
+    const state = deriveBubbleReveal(revealInput({ enableTypewriter: false }));
 
     expect(state.useTypewriter).toBe(false);
     expect(state.isWaitingForTurn).toBe(false);
   });
 
   it('does not replay a message that already finished animating', () => {
-    const state = deriveBubbleAnimation(animationInput({ hasAnimated: true }));
+    const state = deriveBubbleReveal(revealInput({ hasAnimated: true }));
 
     expect(state.useTypewriter).toBe(false);
     expect(state.useFadeIn).toBe(false);
@@ -101,7 +106,7 @@ describe('deriveBubbleAnimation', () => {
       'validation-feedback',
       'share-suggestion',
     ])('fades in %s rather than typing it', (kind) => {
-      const state = deriveBubbleAnimation(animationInput({ kind }));
+      const state = deriveBubbleReveal(revealInput({ kind }));
 
       expect(state.useTypewriter).toBe(false);
       expect(state.useFadeIn).toBe(true);
@@ -109,8 +114,8 @@ describe('deriveBubbleAnimation', () => {
     });
 
     it('is eligible to fade but not yet running while waiting its turn', () => {
-      const state = deriveBubbleAnimation(
-        animationInput({ kind: 'system', isNextToAnimate: false })
+      const state = deriveBubbleReveal(
+        revealInput({ kind: 'system', isNextToAnimate: false })
       );
 
       expect(state.useFadeIn).toBe(true);
@@ -120,83 +125,83 @@ describe('deriveBubbleAnimation', () => {
 
   describe('waiting for a turn', () => {
     it('hides an animatable message that is not next', () => {
-      const state = deriveBubbleAnimation(animationInput({ isNextToAnimate: false }));
+      const state = deriveBubbleReveal(revealInput({ isNextToAnimate: false }));
 
       expect(state.isWaitingForTurn).toBe(true);
     });
 
     it('stops hiding it once it has begun animating', () => {
-      const state = deriveBubbleAnimation(
-        animationInput({ isNextToAnimate: false, hasStarted: true })
+      const state = deriveBubbleReveal(
+        revealInput({ isNextToAnimate: false, hasStarted: true })
       );
 
       expect(state.isWaitingForTurn).toBe(false);
     });
 
     it('never hides a user turn', () => {
-      const state = deriveBubbleAnimation(
-        animationInput({ kind: 'user', isNextToAnimate: false })
+      const state = deriveBubbleReveal(
+        revealInput({ kind: 'user', isNextToAnimate: false })
       );
 
       expect(state.isWaitingForTurn).toBe(false);
     });
 
     it('never hides history', () => {
-      const state = deriveBubbleAnimation(
-        animationInput({ isNextToAnimate: false, skipTypewriter: true })
+      const state = deriveBubbleReveal(
+        revealInput({ isNextToAnimate: false, skipTypewriter: true })
       );
 
       expect(state.isWaitingForTurn).toBe(false);
     });
   });
 
-  describe('user entrance', () => {
-    it('animates a turn still marked sending', () => {
-      const state = deriveBubbleAnimation(
-        animationInput({ kind: 'user', status: 'sending' })
-      );
+  it('judges a row afresh once its per-mount bookkeeping is reset', () => {
+    // When a row's animation identity changes the caller clears hasAnimated and
+    // hasStarted, and this must be evaluated against the cleared values. Reading
+    // the pre-reset values would leave a reconciled row permanently settled.
+    const settled = deriveBubbleReveal(revealInput({ hasAnimated: true, hasStarted: true }));
+    const afterReset = deriveBubbleReveal(revealInput({ hasAnimated: false, hasStarted: false }));
 
-      expect(state.animateUserEntrance).toBe(true);
-    });
+    expect(settled.useTypewriter).toBe(false);
+    expect(afterReset.useTypewriter).toBe(true);
+  });
+});
 
-    it('animates a turn still carrying an optimistic id', () => {
-      const state = deriveBubbleAnimation(
-        animationInput({ kind: 'user', id: 'optimistic-user-1' })
-      );
+describe('deriveUserEntranceAnimation', () => {
+  it('animates a turn still marked sending', () => {
+    expect(deriveUserEntranceAnimation(entranceInput({ status: 'sending' }))).toBe(true);
+  });
 
-      expect(state.animateUserEntrance).toBe(true);
-    });
+  it('animates a turn still carrying an optimistic id', () => {
+    expect(deriveUserEntranceAnimation(entranceInput({ id: 'optimistic-user-1' }))).toBe(true);
+  });
 
-    it('does not animate a persisted turn', () => {
-      const state = deriveBubbleAnimation(
-        animationInput({ kind: 'user', id: 'server-uuid', status: 'sent' })
-      );
+  it('does not animate a persisted turn', () => {
+    expect(
+      deriveUserEntranceAnimation(entranceInput({ id: 'server-uuid', status: 'sent' }))
+    ).toBe(false);
+  });
 
-      expect(state.animateUserEntrance).toBe(false);
-    });
+  it('does not animate a non-user turn even when it is sending', () => {
+    expect(
+      deriveUserEntranceAnimation(entranceInput({ kind: 'ai', status: 'sending' }))
+    ).toBe(false);
+  });
 
-    it('does not animate a non-user turn even when it is sending', () => {
-      const state = deriveBubbleAnimation(animationInput({ kind: 'ai', status: 'sending' }));
+  it('is suppressed when animation is disabled', () => {
+    expect(
+      deriveUserEntranceAnimation(
+        entranceInput({ status: 'sending', enableTypewriter: false })
+      )
+    ).toBe(false);
+  });
 
-      expect(state.animateUserEntrance).toBe(false);
-    });
-
-    it('is suppressed when animation is disabled', () => {
-      const state = deriveBubbleAnimation(
-        animationInput({ kind: 'user', status: 'sending', enableTypewriter: false })
-      );
-
-      expect(state.animateUserEntrance).toBe(false);
-    });
-
-    it('is not suppressed by skipTypewriter', () => {
-      // History still slides its own turn in; only the reveal is skipped.
-      const state = deriveBubbleAnimation(
-        animationInput({ kind: 'user', status: 'sending', skipTypewriter: true })
-      );
-
-      expect(state.animateUserEntrance).toBe(true);
-    });
+  it('does not depend on per-mount reveal bookkeeping', () => {
+    // This is why it can be evaluated before the identity-reset block: nothing
+    // in its inputs is cleared by that reset.
+    expect(deriveUserEntranceAnimation(entranceInput({ status: 'sending' }))).toBe(
+      deriveUserEntranceAnimation(entranceInput({ status: 'sending' }))
+    );
   });
 });
 
