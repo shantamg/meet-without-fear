@@ -38,8 +38,8 @@ describe('selectNewestChatFlowMessage', () => {
     expect(selectNewestChatFlowMessage(messages)).toBeNull();
   });
 
-  it('picks by timestamp, not by array position', () => {
-    // A synthetic row is appended last while carrying an older timestamp.
+  it('skips a synthetic row appended after the chat-flow turns', () => {
+    // The role filter decides this one, before any timestamp is compared.
     const messages = [
       message({ id: 'user', role: MessageRole.USER, timestamp: at(0) }),
       message({ id: 'synthetic', role: MessageRole.EMPATHY_STATEMENT, timestamp: at(-5000) }),
@@ -48,7 +48,8 @@ describe('selectNewestChatFlowMessage', () => {
     expect(selectNewestChatFlowMessage(messages)?.id).toBe('user');
   });
 
-  it('picks the newest turn when the array is out of order', () => {
+  it('picks by timestamp rather than array position', () => {
+    // Both rows are chat-flow turns, so only the timestamp can decide it.
     const messages = [
       message({ id: 'ai', role: MessageRole.AI, timestamp: at(3000) }),
       message({ id: 'user', role: MessageRole.USER, timestamp: at(1000) }),

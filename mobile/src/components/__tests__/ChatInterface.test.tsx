@@ -9,7 +9,7 @@ import React from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, Text } from 'react-native';
 import { act, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import { render } from '../../utils/test-utils';
-import { ChatInterface } from '../ChatInterface';
+import { ChatInterface, ChatMessage } from '../ChatInterface';
 import { ChatBubble } from '../ChatBubble';
 import { EmotionSlider } from '../EmotionSlider';
 import { MessageDTO, MessageRole, Stage } from '@meet-without-fear/shared';
@@ -19,11 +19,27 @@ import { bridgeAnimatedId } from '../../utils/animationBridge';
 // Mocks
 // ============================================================================
 
+/**
+ * One entry per SpeakerButton mount. Every assistant bubble renders exactly one
+ * SpeakerButton, so this counts assistant-bubble mounts: React reuses the
+ * subtree on a re-render and appends nothing, but a remount unmounts and
+ * remounts the button. The typewriter counter below cannot stand in for this —
+ * a remounted bubble whose reveal is already settled renders plain text and
+ * mounts no typewriter at all.
+ */
+const mockSpeakerButtonMounts: string[] = [];
+
 // Mock SpeakerButton to avoid icon issues
 jest.mock('../SpeakerButton', () => {
   const React = require('react');
   return {
-    SpeakerButton: () => null,
+    SpeakerButton: ({ testID }: { testID?: string }) => {
+      React.useEffect(() => {
+        mockSpeakerButtonMounts.push(testID ?? 'speaker');
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, []);
+      return null;
+    },
   };
 });
 
@@ -67,7 +83,7 @@ jest.mock('../TypewriterText', () => {
 // Helpers
 // ============================================================================
 
-function createMockMessage(overrides: Partial<MessageDTO> = {}): MessageDTO & { skipTypewriter?: boolean } {
+function createMockMessage(overrides: Partial<ChatMessage> = {}): ChatMessage & { skipTypewriter?: boolean } {
   return {
     id: `msg-${Date.now()}-${Math.random()}`,
     sessionId: 'session-1',
@@ -88,6 +104,7 @@ function createMockMessage(overrides: Partial<MessageDTO> = {}): MessageDTO & { 
 
 beforeEach(() => {
   mockTypewriterMounts.length = 0;
+  mockSpeakerButtonMounts.length = 0;
 });
 
 describe('ChatInterface', () => {
@@ -502,8 +519,20 @@ describe('ChatInterface', () => {
     });
 
     it('starts zero typewriters when older history is paged in', () => {
+      // This must reach the pagination snapshot specifically, so the paged-in
+      // assistant reply is the newest turn with no user turn after it. Were a
+      // user turn to follow it, the "user already replied" lookahead would
+      // reject it first and the pagination path would never be under test.
       const baseTime = new Date('2026-06-03T09:00:00.000Z').getTime();
-      const recent = historyTranscript(baseTime);
+      const onLoadMore = jest.fn();
+      const recent = [
+        createMockMessage({
+          id: 'recent-ai',
+          role: MessageRole.AI,
+          content: 'Most recent reply',
+          timestamp: new Date(baseTime).toISOString(),
+        }),
+      ];
       const older = [
         createMockMessage({
           id: 'paged-ai',
@@ -511,35 +540,100 @@ describe('ChatInterface', () => {
           content: 'Paged-in older reply',
           timestamp: new Date(baseTime - 10000).toISOString(),
         }),
+      ];
+
+      jest.useFakeTimers();
+      try {
+        const { rerender, UNSAFE_getByType } = render(
+          <ChatInterface
+            sessionId="history-page-session"
+            messages={recent}
+            onSendMessage={mockOnSendMessage}
+            pagination={{ onLoadMore, hasMore: true }}
+          />
+        );
+
+        // Paging is gated on the first bottom scroll having landed and on the
+        // reader having actually dragged, so both have to happen for real.
+        const list = screen.getByTestId('chat-message-list');
+        fireEvent.scroll(list, {
+          nativeEvent: {
+            contentOffset: { y: 1400 },
+            contentSize: { height: 2000, width: 400 },
+            layoutMeasurement: { height: 600, width: 400 },
+          },
+        });
+        act(() => {
+          jest.advanceTimersByTime(1000);
+        });
+        fireEvent(list, 'scrollBeginDrag');
+
+        act(() => {
+          UNSAFE_getByType(FlatList).props.onStartReached();
+        });
+        expect(onLoadMore).toHaveBeenCalled();
+
+        mockTypewriterMounts.length = 0;
+
+        // The page lands while the history load is still in flight, which is
+        // what makes ChatInterface record the arriving rows as history.
+        rerender(
+          <ChatInterface
+            sessionId="history-page-session"
+            messages={[...older, ...recent]}
+            onSendMessage={mockOnSendMessage}
+            pagination={{ onLoadMore, hasMore: true }}
+          />
+        );
+
+        expect(screen.getByText('Paged-in older reply')).toBeTruthy();
+        expect(mockTypewriterMounts).toEqual([]);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('animates a paged-in reply that arrives without a history load in flight', () => {
+      // Positive control for the case above: identical transcript and identical
+      // arrival, differing only in that no pagination was requested. This is
+      // what proves the previous test is attributable to the pagination
+      // snapshot rather than to some other guard rejecting the row.
+      const baseTime = new Date('2026-06-03T09:30:00.000Z').getTime();
+      const recent = [
         createMockMessage({
-          id: 'paged-user',
-          role: MessageRole.USER,
-          content: 'Paged-in older turn',
-          timestamp: new Date(baseTime - 9000).toISOString(),
+          id: 'control-recent-ai',
+          role: MessageRole.AI,
+          content: 'Most recent reply',
+          timestamp: new Date(baseTime).toISOString(),
+        }),
+      ];
+      const older = [
+        createMockMessage({
+          id: 'control-paged-ai',
+          role: MessageRole.AI,
+          content: 'Older reply with no load in flight',
+          timestamp: new Date(baseTime - 10000).toISOString(),
         }),
       ];
 
       const { rerender } = render(
         <ChatInterface
-          sessionId="history-page-session"
+          sessionId="history-page-control-session"
           messages={recent}
           onSendMessage={mockOnSendMessage}
-          readBoundary={{ lastViewedAt: new Date(baseTime + 5000).toISOString() }}
         />
       );
       mockTypewriterMounts.length = 0;
 
       rerender(
         <ChatInterface
-          sessionId="history-page-session"
+          sessionId="history-page-control-session"
           messages={[...older, ...recent]}
           onSendMessage={mockOnSendMessage}
-          readBoundary={{ lastViewedAt: new Date(baseTime + 5000).toISOString() }}
         />
       );
 
-      expect(screen.getByText('Paged-in older reply')).toBeTruthy();
-      expect(mockTypewriterMounts).toEqual([]);
+      expect(mockTypewriterMounts).toEqual(['Older reply with no load in flight']);
     });
 
     it('still animates a genuinely new reply that arrives after history', async () => {
@@ -668,6 +762,10 @@ describe('ChatInterface', () => {
         expect(mockTypewriterMounts).toEqual(['Reconciled reply']);
       });
       mockTypewriterMounts.length = 0;
+      // The assistant bubble is mounted exactly once by this point; anything
+      // appended after the swap is a remount.
+      expect(mockSpeakerButtonMounts).toHaveLength(1);
+      mockSpeakerButtonMounts.length = 0;
 
       bridgeAnimatedId('streaming-replay-1', 'replay-server-uuid');
 
@@ -681,6 +779,8 @@ describe('ChatInterface', () => {
 
       expect(screen.getByText('Reconciled reply')).toBeTruthy();
       expect(mockTypewriterMounts).toEqual([]);
+      // Zero remounts: the row kept its FlatList key, so React reused it.
+      expect(mockSpeakerButtonMounts).toEqual([]);
     });
   });
 
@@ -783,6 +883,114 @@ describe('ChatInterface', () => {
       } finally {
         scrollToOffset.mockRestore();
       }
+    });
+
+    describe('text streaming into an existing turn', () => {
+      const STREAM_BASE = new Date('2026-06-04T09:00:00.000Z').getTime();
+
+      /** The same assistant turn — same id, same timestamp — with more text. */
+      function streamingTranscript(assistantText: string) {
+        return [
+          createMockMessage({
+            id: 'stream-user',
+            role: MessageRole.USER,
+            content: 'A question',
+            timestamp: new Date(STREAM_BASE).toISOString(),
+          }),
+          createMockMessage({
+            id: 'stream-ai',
+            role: MessageRole.AI,
+            content: assistantText,
+            timestamp: new Date(STREAM_BASE + 1000).toISOString(),
+            status: 'streaming',
+          }),
+        ];
+      }
+
+      function renderStreaming(assistantText: string) {
+        return render(
+          <ChatInterface
+            sessionId="stream-scroll-session"
+            messages={streamingTranscript(assistantText)}
+            onSendMessage={mockOnSendMessage}
+          />
+        );
+      }
+
+      it('does not move a scrolled-up reader as the turn grows', () => {
+        const scrollToOffset = jest.spyOn(FlatList.prototype, 'scrollToOffset');
+        const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd');
+
+        try {
+          const { rerender } = renderStreaming('Partial');
+          drainScrollTimers();
+
+          fireEvent.scroll(screen.getByTestId('chat-message-list'), scrollEvent(900));
+          scrollToOffset.mockClear();
+          scrollToEnd.mockClear();
+
+          // Each rerender is a real cache update: the message list gets a new
+          // identity and every downstream effect re-runs. Only the newest
+          // timestamp is unchanged, which is what must keep the viewport still.
+          for (const text of [
+            'Partial text',
+            'Partial text and more',
+            'Partial text and more still arriving',
+          ]) {
+            rerender(
+              <ChatInterface
+                sessionId="stream-scroll-session"
+                messages={streamingTranscript(text)}
+                onSendMessage={mockOnSendMessage}
+              />
+            );
+            drainScrollTimers();
+          }
+
+          expect(screen.getByText('Partial text and more still arriving')).toBeTruthy();
+          expect(scrollToOffset).not.toHaveBeenCalled();
+          expect(scrollToEnd).not.toHaveBeenCalled();
+        } finally {
+          scrollToOffset.mockRestore();
+          scrollToEnd.mockRestore();
+        }
+      });
+
+      it('still follows a genuinely new turn arriving after it', () => {
+        // Positive control, and the documented exception: a newer newest-item
+        // does move the viewport in both the original and this branch. Without
+        // it, the test above could pass simply because scrolling never happens.
+        const scrollToOffset = jest.spyOn(FlatList.prototype, 'scrollToOffset');
+
+        try {
+          const { rerender } = renderStreaming('Partial');
+          drainScrollTimers();
+
+          fireEvent.scroll(screen.getByTestId('chat-message-list'), scrollEvent(900));
+          scrollToOffset.mockClear();
+
+          rerender(
+            <ChatInterface
+              sessionId="stream-scroll-session"
+              messages={[
+                ...streamingTranscript('Partial'),
+                createMockMessage({
+                  id: 'stream-next-turn',
+                  role: MessageRole.USER,
+                  content: 'A brand new turn',
+                  timestamp: new Date(STREAM_BASE + 9000).toISOString(),
+                }),
+              ]}
+              onSendMessage={mockOnSendMessage}
+            />
+          );
+          drainScrollTimers();
+
+          expect(scrollToOffset).toHaveBeenCalled();
+        } finally {
+          scrollToOffset.mockRestore();
+        }
+      });
     });
   });
 

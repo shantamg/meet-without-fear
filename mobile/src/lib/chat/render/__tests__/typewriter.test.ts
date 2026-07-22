@@ -153,17 +153,24 @@ describe('computeTypewriterStep', () => {
       expect(irregular).toEqual(allAtOnce);
     });
 
-    it('splits a single word into two steps only when the reveal outruns the network', () => {
-      // One character arrives per step, so the reveal repeatedly catches up
-      // mid-word. It shows the partial word rather than stalling, then
-      // completes it on the following step. This is the only way chunking can
-      // change the step sequence, and it never changes what is finally shown.
+    it('advances only as far as the text that has arrived when the reveal outruns the network', () => {
+      // One character arrives per step, so the reveal is starved on every step.
+      // It shows the partial word rather than stalling, which means the reveal
+      // degrades to character-at-a-time — the only way chunking changes the step
+      // sequence, and it never changes what is finally shown.
       const drip = runReveal((i) => FULL.slice(0, Math.min(FULL.length, i + 1)));
-      const texts = drip.map((step) => step.text);
+      const allAtOnce = runReveal(() => FULL);
 
-      expect(texts).toContain('The');
-      expect(texts).toContain('The ');
-      expect(texts.indexOf('The')).toBeLessThan(texts.indexOf('The '));
+      expect(drip.slice(0, 5).map((step) => step.text)).toEqual([
+        'T',
+        'Th',
+        'The',
+        'The ',
+        'The q',
+      ]);
+      // Unstarved, the same text advances a whole word at a time.
+      expect(allAtOnce.slice(0, 2).map((step) => step.text)).toEqual(['The ', 'The quick ']);
+      expect(drip.length).toBeGreaterThan(allAtOnce.length);
     });
 
     it('never displays text that has not arrived', () => {
