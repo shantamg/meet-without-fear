@@ -19,6 +19,12 @@ import { type SessionStateToolInput } from '../services/stage-tools';
 import { applyStage3NeedActions, persistTurnState } from '../services/stream-turn-actions';
 import { admitStreamTurn } from '../services/stream-turn-admission';
 import { scheduleStreamTurnBackgroundJobs } from '../services/stream-turn-background';
+import {
+  cleanupFailedStreamTurn,
+  isReadyForStage3RevealText,
+  resolveStage3GateTurn,
+  saveAiTurnMessage,
+} from '../services/stream-turn-persistence';
 import { assembleStreamTurnContext } from '../services/stream-turn-context';
 import { runStreamTurnModel } from '../services/stream-turn-model';
 import { resolveStreamTurn } from '../services/stream-turn-resolution';
@@ -37,8 +43,8 @@ import { consolidateGlobalFacts } from '../services/global-memory';
 import { finalizeTurnMetrics } from '../services/llm-telemetry';
 import { scrubVisibleAIText } from '../utils/visible-text';
 
-// Re-exported for existing callers that import it from this controller.
-export { scrubVisibleAIText };
+// Re-exported for existing callers that import these from this controller.
+export { scrubVisibleAIText, isReadyForStage3RevealText };
 
 // ============================================================================
 // Helpers
@@ -128,70 +134,6 @@ function scrubStage2RepairFraming(content: string): string {
     .replace(moveForwardTogetherRegex,
       "If something feels off, you can say what is missing before the process continues."
     );
-}
-
-export function isReadyForStage3RevealText(content: string): boolean {
-  const normalized = content.trim().toLowerCase();
-  if (/\bnot\s+ready\b/.test(normalized) || /\b(?:don'?t|do not)\s+(?:want|feel ready)\b/.test(normalized)) {
-    return false;
-  }
-  return /\b(i'?m|i am|we are)?\s*ready\b/.test(normalized) &&
-    /(list|lists|needs|side by side|reveal|see them|see it|show)/.test(normalized);
-}
-
-async function getStage3GateResponse(sessionId: string, userId: string): Promise<string | null> {
-  const partnerId = await getPartnerUserId(sessionId, userId);
-  const progress = await prisma.stageProgress.findUnique({
-    where: {
-      sessionId_userId_stage: {
-        sessionId,
-        userId,
-        stage: 3,
-      },
-    },
-  });
-  if (!progress) return null;
-
-  const vessel = await prisma.userVessel.findUnique({
-    where: { userId_sessionId: { userId, sessionId } },
-    include: { identifiedNeeds: { orderBy: { createdAt: 'asc' } } },
-  });
-  const needs = vessel?.identifiedNeeds ?? [];
-  const gates = progress.gatesSatisfied as Record<string, unknown> | null;
-  const ownShared = gates?.needsShared === true;
-  const ownConfirmed = gates?.needsConfirmed === true || (needs.length > 0 && needs.every((need) => need.confirmed));
-
-  if (needs.length === 0) {
-    return "Let's first put words to what matters most for you here. What do you need in order to feel clear, grounded, or able to move forward from this?";
-  }
-
-  if (!ownConfirmed) {
-    return "I've captured a draft of what matters to you. Please review and confirm your needs before we move any further.";
-  }
-
-  if (!ownShared) {
-    return "Your needs are ready for your review. If they still feel right, you can choose to share them for the side-by-side step.";
-  }
-
-  if (!partnerId) {
-    return "Your needs are shared. We'll wait until your partner has shared theirs before showing anything side by side.";
-  }
-
-  const partnerProgress = await prisma.stageProgress.findUnique({
-    where: {
-      sessionId_userId_stage: {
-        sessionId,
-        userId: partnerId,
-        stage: 3,
-      },
-    },
-  });
-  const partnerGates = partnerProgress?.gatesSatisfied as Record<string, unknown> | null;
-  if (partnerGates?.needsShared !== true) {
-    return "Your needs are shared. We'll wait until your partner has shared theirs before showing anything side by side.";
-  }
-
-  return "Both needs lists are ready to review side by side. Take a look at them and notice what stands out before deciding whether they feel accurate.";
 }
 
 // ============================================================================
@@ -1116,11 +1058,7 @@ export async function sendMessageStream(req: Request, res: Response): Promise<vo
   try {
     logger.info(`[sendMessageStream:${requestId}] ========== SSE STREAM REQUEST START ==========`);
 
-    // =========================================================================
-    // Admission: auth, validation, session/status gate, stage progress,
-    // refiningNeedId validation, and user-message persistence. Rejections are
-    // plain JSON — nothing SSE has been written at this point.
-    // =========================================================================
+    // Rejections here are plain JSON — no SSE header has been flushed yet.
     const admission = await admitStreamTurn({ requestId, req });
     if (!admission.admitted) {
       res.status(admission.status).json(admission.body);
@@ -1138,9 +1076,7 @@ export async function sendMessageStream(req: Request, res: Response): Promise<vo
       userMessage,
     } = admission;
 
-    // =========================================================================
     // Set up SSE headers
-    // =========================================================================
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
@@ -1158,38 +1094,19 @@ export async function sendMessageStream(req: Request, res: Response): Promise<vo
       },
     });
 
-    if (currentStage === 3 && isReadyForStage3RevealText(content)) {
-      const gateResponse = await getStage3GateResponse(sessionId, user.id);
-      if (gateResponse) {
-        const aiMessage = await prisma.message.create({
-          data: {
-            sessionId,
-            senderId: null,
-            forUserId: user.id,
-            role: 'AI',
-            content: gateResponse,
-            stage: 3,
-          },
-        });
-
-        if (!clientDisconnected) {
-          sendSSE(res, { event: 'chunk', data: { text: gateResponse } });
-          sendSSE(res, { event: 'metadata', data: { metadata: {} } });
-          sendSSE(res, { event: 'text_complete', data: { metadata: {} } });
-          sendSSE(res, { event: 'complete', data: { messageId: aiMessage.id, metadata: {} } });
-        }
-        res.end();
-        logger.info(`[sendMessageStream:${requestId}] Stage 3 ready text handled via gate response`);
-        return;
+    const stage3Gate = await resolveStage3GateTurn({ sessionId, userId: user.id, currentStage, content });
+    if (stage3Gate) {
+      if (!clientDisconnected) {
+        sendSSE(res, { event: 'chunk', data: { text: stage3Gate.text } });
+        sendSSE(res, { event: 'metadata', data: { metadata: {} } });
+        sendSSE(res, { event: 'text_complete', data: { metadata: {} } });
+        sendSSE(res, { event: 'complete', data: { messageId: stage3Gate.aiMessage.id, metadata: {} } });
       }
+      res.end();
+      logger.info(`[sendMessageStream:${requestId}] Stage 3 ready text handled via gate response`);
+      return;
     }
 
-    // =========================================================================
-    // Assemble the full turn context (history, counts, partner, context
-    // bundle, Stage 2B routing, Stage 4/Tending contexts, stage prompt).
-    // Tool calls are the primary structured-state channel; legacy semantic
-    // tags are still parsed below as a compatibility fallback.
-    // =========================================================================
     const {
       history,
       userTurnCount,
@@ -1209,19 +1126,12 @@ export async function sendMessageStream(req: Request, res: Response): Promise<vo
       refiningNeedContext,
     });
 
-    // =========================================================================
-    // Stream AI response (with analysis block trap)
-    // =========================================================================
     let accumulatedText = '';
     let metadata: SessionStateToolInput = {};
     let streamError: Error | null = null;
     let isDispatchMessage = false; // Track if this is a dispatch response (skip processing)
 
     try {
-      // =======================================================================
-      // Two-pass model execution: the non-visible `update_session_state`
-      // capture pass, then the sanitized visible streaming pass.
-      // =======================================================================
       const modelResult = await runStreamTurnModel({
         requestId,
         sessionId,
@@ -1235,11 +1145,7 @@ export async function sendMessageStream(req: Request, res: Response): Promise<vo
         isClientDisconnected: () => clientDisconnected,
       });
 
-      // =======================================================================
-      // Post-stream resolution: micro-tag fallback parse, metadata merge
-      // precedence, Stage 4 clarification guard, dispatch handling, and the
-      // empty-response guard (which throws into the stream error path below).
-      // =======================================================================
+      // The empty-response guard inside throws into the stream error path below.
       const resolution = await resolveStreamTurn({
         requestId,
         sessionId,
@@ -1267,27 +1173,14 @@ export async function sendMessageStream(req: Request, res: Response): Promise<vo
       streamError = error instanceof Error ? error : new Error(String(error));
     }
 
-    // =========================================================================
-    // Handle stream error: Delete user message, send Ably error, no DB save
-    // User can retry fresh (avoids duplicate messages on retry)
-    // =========================================================================
+    // On stream failure the user message is removed so a retry starts fresh,
+    // and no AI message is saved.
     if (streamError) {
-      logger.error(`[sendMessageStream:${requestId}] Stream failed, cleaning up user message`);
-
-      // Delete user message so retry creates fresh conversation turn
-      await prisma.message.delete({ where: { id: userMessage.id } }).catch((deleteErr) => {
-        logger.warn(`[sendMessageStream:${requestId}] Failed to delete user message on error:`, deleteErr);
-      });
-
-      // Publish error via Ably so frontend can update UI (mark message as failed)
-      await publishMessageError(
+      await cleanupFailedStreamTurn({
+        requestId,
         sessionId,
-        user.id,
-        userMessage.id, // ID for frontend to identify which optimistic message failed
-        'Sorry, I had trouble generating a response. Please try again.',
-        true // canRetry
-      ).catch((ablyErr) => {
-        logger.warn(`[sendMessageStream:${requestId}] Failed to publish error via Ably:`, ablyErr);
+        userId: user.id,
+        userMessageId: userMessage.id,
       });
 
       // Send SSE error event if client still connected
@@ -1318,38 +1211,21 @@ export async function sendMessageStream(req: Request, res: Response): Promise<vo
       metadata,
     });
 
-    // =========================================================================
     // Signal that text streaming is complete (before DB saves for faster UX)
-    // =========================================================================
     if (!clientDisconnected) {
       sendSSE(res, { event: 'metadata', data: { metadata } });
       sendSSE(res, { event: 'text_complete', data: { metadata } });
     }
 
-    // =========================================================================
-    // Save AI message (only if streaming succeeded)
-    // Trim whitespace that Claude sometimes adds
-    // =========================================================================
-    const aiMessage = await prisma.message.create({
-      data: {
-        sessionId,
-        senderId: null,
-        forUserId: user.id,
-        role: 'AI',
-        content: accumulatedText.trim(),
-        stage: effectiveStage, // Use effective stage (21 for Stage 2B) for analytics
-        refiningNeedId: refiningNeedContext?.id ?? null,
-      },
+    const aiMessage = await saveAiTurnMessage({
+      requestId,
+      sessionId,
+      userId: user.id,
+      accumulatedText,
+      effectiveStage,
+      refiningNeedContext,
     });
-    logger.info(`[sendMessageStream:${requestId}] AI message created: ${aiMessage.id}`);
 
-    // Broadcast to Status Site
-    brainService.broadcastMessage(aiMessage);
-
-    // =========================================================================
-    // Process metadata (persist to database): stage gates, topic frame,
-    // empathy draft, Stage 4 capture/walkthrough/auto-closure.
-    // =========================================================================
     await persistTurnState({
       requestId,
       sessionId,
@@ -1365,23 +1241,11 @@ export async function sendMessageStream(req: Request, res: Response): Promise<vo
       metadata,
     });
 
-    // =========================================================================
     // Send complete event (streamError case is handled above with early return)
-    // =========================================================================
     if (!clientDisconnected) {
-      sendSSE(res, {
-        event: 'complete',
-        data: {
-          messageId: aiMessage.id,
-          metadata,
-        },
-      });
+      sendSSE(res, { event: 'complete', data: { messageId: aiMessage.id, metadata } });
     }
 
-    // =========================================================================
-    // Background tasks (non-blocking)
-    // Skip for dispatch messages - they're system responses, not user conversation
-    // =========================================================================
     scheduleStreamTurnBackgroundJobs({
       requestId,
       sessionId,
