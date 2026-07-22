@@ -39,7 +39,20 @@
  *    variable (`const d = { typo: 1 }; publish(id, evt, d)`) would pass by width
  *    subtyping and put an undeclared field on the wire. The publishers therefore
  *    also apply `NoExtraSessionEventKeys`, which maps surplus keys to `never` and
- *    closes that route too.
+ *    closes the variable and nested-spread routes too.
+ *
+ *    SCOPE OF THAT GUARANTEE: it covers keys that are STATICALLY VISIBLE at the
+ *    call site. It cannot survive type erasure — laundering a value through an
+ *    explicit annotation defeats it, because the surplus key stops being part of
+ *    the inferred type while the runtime object still carries it:
+ *
+ *        const raw = { activeAt: 'x', escaped: 'wire' };
+ *        const narrowed: SessionEventPublishData<'partner.activity'> = raw;
+ *        publishSessionEvent(id, 'partner.activity', narrowed); // compiles
+ *
+ *    Closing that would require stripping unknown keys at publish time, which is
+ *    deliberately NOT done: `.passthrough()` exists precisely so unknown fields
+ *    survive, and stripping would remove fields that are on the wire today.
  *
  * The split is the point. Strict where we can fail the build, permissive where a
  * failure would mean a user staring at a chat that never updates.
@@ -699,6 +712,12 @@ type SessionEventKeys<E extends SessionEventType> = E extends SessionEventType
  * `const d = { typo: 1 }; publish(id, evt, d)` would otherwise compile by width
  * subtyping and put an undeclared field on the wire. Mapping the surplus keys to
  * `never` closes that: a payload carrying one cannot satisfy the parameter.
+ *
+ * Bounded by type erasure — it only sees keys present in `T`. Annotating a value
+ * as `SessionEventPublishData<E>` first erases the surplus key from the type
+ * while the runtime object keeps it, and no type-level construct can catch that.
+ * See the module docblock for why this is accepted rather than fixed with
+ * runtime stripping.
  */
 export type NoExtraSessionEventKeys<E extends SessionEventType, T> = {
   [K in Exclude<keyof T, SessionEventKeys<E>>]?: never;

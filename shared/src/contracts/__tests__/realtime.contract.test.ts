@@ -273,6 +273,20 @@ describe('session realtime contract', () => {
       expect(ok.activeAt).toBe('x');
     });
 
+    it('documents the erasure limitation: an annotated value launders a surplus key', () => {
+      // Recorded, not asserted against. Type-level checking only sees keys
+      // present in the inferred type; annotating first drops `escaped` from the
+      // type while the runtime object keeps it. Closing this would mean stripping
+      // unknown keys at publish time, which is deliberately not done — the
+      // schemas are passthrough precisely so unknown fields survive.
+      const raw = { activeAt: 'x', escaped: 'wire' };
+      const narrowed: SessionEventPublishData<'partner.activity'> = raw;
+      type Param = typeof narrowed & NoExtraSessionEventKeys<'partner.activity', typeof narrowed>;
+      const launderedThrough: Param = narrowed;
+
+      expect((launderedThrough as Record<string, unknown>).escaped).toBe('wire');
+    });
+
     it('documents the union limitation: a key valid for one member is accepted for all', () => {
       // Recorded rather than asserted-against, because TypeScript cannot
       // correlate an uncorrelated union discriminant with its payload. This

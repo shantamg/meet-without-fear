@@ -760,8 +760,9 @@ export async function publishSessionCreated(
  * This matters: `metadata` is spread into the payload, and TypeScript does not
  * excess-check properties introduced through a spread. If this were an inline
  * literal type, a field added here would ship on the wire without ever touching
- * the contract or the DTO. Deriving it means adding a field requires adding it
- * to `contracts/realtime.ts` first.
+ * the contract or the DTO. Deriving it means adding a statically-visible field
+ * requires adding it to `contracts/realtime.ts` first — see the scope note in
+ * that module's docblock for what type-level checking cannot cover.
  */
 type MessageAIResponseMetadata = Omit<
   SessionEventPublishData<'message.ai_response'>,

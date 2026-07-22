@@ -1,11 +1,12 @@
 /**
  * Session realtime wire fixtures.
  *
- * One representative payload per BACKEND PUBLISH CALL SITE, transcribed from the
- * publishers in `backend/src` as they exist today — not idealised shapes. Events
- * with several publishers that emit materially different key sets get one fixture
- * per variant, because that divergence is exactly what the contract has to
- * tolerate.
+ * One payload per MATERIALLY DISTINCT PAYLOAD SHAPE, transcribed from the
+ * publishers in `backend/src` as they exist today — not idealised shapes. Call
+ * sites that emit the same key set are consolidated into a single fixture (the
+ * four `partner.stage_completed` fixtures cover five publisher contexts, the four
+ * `session.resolved` variants cover six), because it is the divergence between
+ * shapes, not the number of call sites, that the contract has to tolerate.
  *
  * These drive `contracts/__tests__/realtime.contract.test.ts`.
  *
@@ -17,10 +18,14 @@
  * The mechanical guarantee lives elsewhere: the backend typechecks its publish
  * call sites against `SessionEventPublishData<E>`, derived from the same shapes,
  * so adding an UNDECLARED key or changing a declared field's TYPE fails the
- * build. What these fixtures add on top is runtime proof that the recorded
- * real-world variants — including the awkward ones (a Date where a string is
- * expected, an ISO-string timestamp override, nullable content) — actually
- * validate rather than being dropped at the consumer boundary.
+ * build — for keys that are statically visible at the call site, which a value
+ * laundered through an explicit annotation is not (see the module docblock in
+ * `../contracts/realtime`).
+ *
+ * What these fixtures add on top is runtime proof that the recorded real-world
+ * variants — including the awkward ones (a Date where a string is expected, an
+ * ISO-string timestamp override, nullable content) — actually validate rather
+ * than being dropped at the consumer boundary.
  *
  * Events documented below as having no publisher carry a synthetic envelope-only
  * fixture, purely so the registry stays exhaustive.
