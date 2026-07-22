@@ -11,13 +11,14 @@ import { Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
 import { logger } from '../lib/logger';
 import { prisma } from '../lib/prisma';
-import { getSonnetResponse, BrainActivityCallType, isMockLLMEnabled } from '../lib/bedrock';
+import { getSonnetResponse, BrainActivityCallType } from '../lib/bedrock';
 import { brainService } from '../services/brain-service';
 import { buildInitialMessagePrompt, buildStagePromptString } from '../services/stage-prompts';
 import { parseMicroTagResponse } from '../utils/micro-tag-parser';
 import { type SessionStateToolInput } from '../services/stage-tools';
 import { applyStage3NeedActions, persistTurnState } from '../services/stream-turn-actions';
 import { admitStreamTurn } from '../services/stream-turn-admission';
+import { scheduleStreamTurnBackgroundJobs } from '../services/stream-turn-background';
 import { assembleStreamTurnContext } from '../services/stream-turn-context';
 import { runStreamTurnModel } from '../services/stream-turn-model';
 import { resolveStreamTurn } from '../services/stream-turn-resolution';
@@ -30,10 +31,8 @@ import { notifyPartner, publishSessionEvent, publishMessageError } from '../serv
 import { successResponse, errorResponse } from '../utils/response';
 import { getPartnerUserId, isSessionCreator } from '../utils/session';
 import { embedSessionContent } from '../services/embedding';
-import { updateSessionSummary } from '../services/conversation-summarizer';
 import { runReconcilerForDirection } from '../services/reconciler';
 import { updateContext } from '../lib/request-context';
-import { runPartnerSessionClassifier, ensureFactIds, CategorizedFactWithId } from '../services/partner-session-classifier';
 import { consolidateGlobalFacts } from '../services/global-memory';
 import { finalizeTurnMetrics } from '../services/llm-telemetry';
 import { scrubVisibleAIText } from '../utils/visible-text';
@@ -1383,72 +1382,16 @@ export async function sendMessageStream(req: Request, res: Response): Promise<vo
     // Background tasks (non-blocking)
     // Skip for dispatch messages - they're system responses, not user conversation
     // =========================================================================
-    if (isDispatchMessage) {
-      logger.info(`[sendMessageStream:${requestId}] Skipping background tasks for dispatch message`);
-    } else if (isMockLLMEnabled()) {
-      logger.info(`[sendMessageStream:${requestId}] Skipping background tasks in mock LLM mode`);
-    } else {
-      // Summarize and embed session content for cross-session retrieval
-      // Per fact-ledger architecture, we embed at session level after summary updates
-      updateSessionSummary(sessionId, user.id, turnId)
-        .then(() => embedSessionContent(sessionId, user.id, turnId))
-        .catch((err: unknown) =>
-          logger.warn(`[sendMessageStream:${requestId}] Failed to update summary/embedding:`, err)
-        );
-
-      // Run partner session classifier (fire-and-forget)
-      // This extracts notable facts and detects memory intents
-      logger.info(`[sendMessageStream:${requestId}] 🚀 Triggering background classification...`);
-      (async () => {
-        try {
-          // Fetch existing facts for the classifier
-          const userVessel = await prisma.userVessel.findUnique({
-            where: { userId_sessionId: { userId: user.id, sessionId } },
-            select: { notableFacts: true },
-          });
-          // Extract existing facts with IDs for diff-based updates
-          // Legacy facts (without IDs) get UUIDs assigned via ensureFactIds
-          const existingFactsWithIds: CategorizedFactWithId[] = (() => {
-            if (!userVessel?.notableFacts) return [];
-            const facts = userVessel.notableFacts as unknown;
-            if (Array.isArray(facts)) {
-              // Check if it's CategorizedFact[] or CategorizedFactWithId[] format
-              if (facts.length > 0 && typeof facts[0] === 'object' && 'fact' in facts[0]) {
-                // New format with category/fact (may or may not have IDs)
-                return ensureFactIds(facts as CategorizedFactWithId[]);
-              }
-              // Old format: string[] - convert to CategorizedFactWithId
-              return ensureFactIds(
-                facts
-                  .filter((f): f is string => typeof f === 'string')
-                  .map((f) => ({ category: 'Unknown', fact: f }))
-              );
-            }
-            return [];
-          })();
-
-          const result = await runPartnerSessionClassifier({
-            userMessage: content,
-            conversationHistory: history.slice(-5).map((m) => ({
-              role: m.role === 'USER' ? 'user' as const : 'assistant' as const,
-              content: m.content,
-            })),
-            sessionId,
-            userId: user.id,
-            turnId,
-            partnerName,
-            existingFactsWithIds,
-          });
-
-          logger.info(`[sendMessageStream:${requestId}] ✅ Classification finished:`, {
-            factsCount: result?.notableFacts?.length ?? 0,
-            topicContext: result?.topicContext?.substring(0, 50),
-          });
-        } catch (err) {
-          logger.error(`[sendMessageStream:${requestId}] ❌ Classification failed:`, err);
-        }
-      })();
-    }
+    scheduleStreamTurnBackgroundJobs({
+      requestId,
+      sessionId,
+      userId: user.id,
+      turnId,
+      isDispatchMessage,
+      content,
+      history,
+      partnerName,
+    });
 
     // End response
     res.end();
