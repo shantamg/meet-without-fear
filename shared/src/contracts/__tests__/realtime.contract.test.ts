@@ -2,8 +2,11 @@
  * Conformance tests: every session realtime event the backend publishes must
  * validate against the shared runtime contract.
  *
- * If a publisher adds an event or changes a payload without updating
- * `contracts/realtime.ts`, these tests fail — that is the point.
+ * These cover the RUNTIME half — that the recorded real-world payload variants
+ * survive the consumer boundary instead of being dropped. The compile-time half
+ * (a publisher adding an undeclared key or changing a field's type) is enforced
+ * by the backend typechecking against `SessionEventPublishData<E>`, not here;
+ * see the docblock in `../../testing/realtime-fixtures`.
  */
 
 import {
@@ -18,7 +21,8 @@ import {
   parseUserEventData,
   sessionEventEnvelopeSchema,
 } from '../realtime';
-import type { SessionEventPublishData } from '../realtime';
+import type { SessionEventPublishData, NoExtraSessionEventKeys } from '../realtime';
+import type { SessionEventType } from '../../dto/realtime';
 import {
   sessionEventFixtures,
   userEventFixtures,
@@ -51,8 +55,7 @@ describe('session realtime contract', () => {
       // Deliberately NOT called "publisher coverage": the fixtures are
       // transcribed rather than captured, and events with no publisher carry a
       // synthetic envelope-only entry. This asserts registry exhaustiveness
-      // only. The guarantee that publishers match these shapes is the backend
-      // typecheck against SessionEventPublishData<E>, not this test.
+      // only.
       const empty = Object.entries(sessionEventFixtures)
         .filter(([, variants]) => variants.length === 0)
         .map(([name]) => name);
@@ -248,6 +251,26 @@ describe('session realtime contract', () => {
       // @ts-expect-error unknown keys are rejected for a union event name too
       const unknownKey: SessionEventPublishData<NeedEvents> = { forUserId: 'u', typoKey: 1 };
       void unknownKey;
+    });
+
+    it('rejects an undeclared key arriving via a widened variable, not just a literal', () => {
+      // TypeScript's excess-property check only fires on fresh object literals,
+      // so `const d = { typo: 1 }` would otherwise reach a publisher by width
+      // subtyping and put an undeclared field on the wire. NoExtraSessionEventKeys
+      // maps the surplus keys to `never` to close that. This models the publisher
+      // parameter type; the live call sites are checked by the backend build.
+      type Param<E extends SessionEventType, T> = T &
+        NoExtraSessionEventKeys<E, T> &
+        SessionEventPublishData<E>;
+
+      const widened = { activeAt: 'x', escaped: 'wire' };
+      // @ts-expect-error `escaped` is not declared on partner.activity
+      const bad: Param<'partner.activity', typeof widened> = widened;
+      void bad;
+
+      const clean = { activeAt: 'x' };
+      const ok: Param<'partner.activity', typeof clean> = clean;
+      expect(ok.activeAt).toBe('x');
     });
 
     it('documents the union limitation: a key valid for one member is accepted for all', () => {

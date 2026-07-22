@@ -10,14 +10,17 @@
  * These drive `contracts/__tests__/realtime.contract.test.ts`.
  *
  * SCOPE, honestly stated: these fixtures are TRANSCRIBED, not captured, so they
- * do not automatically track the publishers. A publisher that changes its payload
- * without anyone updating this file will not fail these tests. The mechanical
- * guarantee lives elsewhere — the backend typechecks its publish call sites
- * against `SessionEventPublishData<E>`, derived from the same shapes, so a
- * changed or misspelled key fails the BUILD. What these fixtures add on top is
- * runtime proof that the recorded real-world payload variants — including the
- * awkward ones (a Date where a string is expected, an ISO-string timestamp
- * override, nullable content) — actually validate.
+ * do not automatically track the publishers. A publisher that changes a payload
+ * in a way the contract still accepts — say dropping an optional field, or
+ * changing a string's contents — will not fail these tests.
+ *
+ * The mechanical guarantee lives elsewhere: the backend typechecks its publish
+ * call sites against `SessionEventPublishData<E>`, derived from the same shapes,
+ * so adding an UNDECLARED key or changing a declared field's TYPE fails the
+ * build. What these fixtures add on top is runtime proof that the recorded
+ * real-world variants — including the awkward ones (a Date where a string is
+ * expected, an ISO-string timestamp override, nullable content) — actually
+ * validate rather than being dropped at the consumer boundary.
  *
  * Events documented below as having no publisher carry a synthetic envelope-only
  * fixture, purely so the registry stays exhaustive.

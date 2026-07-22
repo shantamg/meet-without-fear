@@ -21,6 +21,9 @@ import type {
   SessionEventPublishData,
   UserEventPublishData,
   SessionEventEnvelope,
+  UserEventEnvelope,
+  NoExtraSessionEventKeys,
+  NoExtraUserEventKeys,
 } from '@meet-without-fear/shared';
 
 /**
@@ -185,10 +188,13 @@ export async function publishTopicFrameUpdated(
  * unknown/misspelled payload key is a compile error. To add a field, add it to
  * the contract first; both sides then pick it up from there.
  */
-export async function publishSessionEvent<E extends SessionEventType>(
+export async function publishSessionEvent<
+  E extends SessionEventType,
+  T extends SessionEventPublishData<E>,
+>(
   sessionId: string,
   event: E,
-  data: SessionEventPublishData<E>,
+  data: T & NoExtraSessionEventKeys<E, T>,
   excludeUserId?: string
 ): Promise<void> {
   if (process.env.E2E_AUTH_BYPASS === 'true' && !process.env.ABLY_API_KEY) {
@@ -250,10 +256,13 @@ export async function publishSessionEvent<E extends SessionEventType>(
  * @param data - The event data payload (must include sessionId)
  * @returns Promise<void>
  */
-export async function publishUserEvent<E extends UserEventType>(
+export async function publishUserEvent<
+  E extends UserEventType,
+  T extends UserEventPublishData<E>,
+>(
   userId: string,
   event: E,
-  data: UserEventPublishData<E>
+  data: T & NoExtraUserEventKeys<E, T>
 ): Promise<void> {
   // Circuit breaker fast-fail
   const userCbStats = ablyCircuitBreaker.getStats();
@@ -264,7 +273,9 @@ export async function publishUserEvent<E extends UserEventType>(
 
   const ably = getAbly();
 
-  const eventData: UserEventData = {
+  // Typed as the contract envelope rather than UserEventData: `data` is now the
+  // generic exact-payload type, which carries no index signature.
+  const eventData: UserEventEnvelope & Record<string, unknown> = {
     ...data,
     timestamp: Date.now(),
   };
@@ -617,11 +628,14 @@ export async function publishSessionResolved(
  * @param options - Optional configuration
  * @param options.excludeUserId - User ID to exclude from receiving the Ably event (typically the actor)
  */
-export async function notifyPartner<E extends SessionEvent>(
+export async function notifyPartner<
+  E extends SessionEvent,
+  T extends SessionEventPublishData<E>,
+>(
   sessionId: string,
   partnerId: string,
   event: E,
-  data: SessionEventPublishData<E>,
+  data: T & NoExtraSessionEventKeys<E, T>,
   options?: { excludeUserId?: string }
 ): Promise<void> {
   if (process.env.E2E_AUTH_BYPASS === 'true' && !process.env.ABLY_API_KEY) {
@@ -652,11 +666,14 @@ export async function notifyPartner<E extends SessionEvent>(
  * @param event - The event type
  * @param data - The event data payload
  */
-export async function notifyPartnerWithFallback<E extends SessionEvent>(
+export async function notifyPartnerWithFallback<
+  E extends SessionEvent,
+  T extends SessionEventPublishData<E>,
+>(
   sessionId: string,
   partnerId: string,
   event: E,
-  data: SessionEventPublishData<E>
+  data: T & NoExtraSessionEventKeys<E, T>
 ): Promise<void> {
   // Always publish to Ably for clients that might reconnect
   // Note: publishSessionEvent automatically notifies all session members
@@ -743,13 +760,21 @@ export async function publishSessionCreated(
  * This matters: `metadata` is spread into the payload, and TypeScript does not
  * excess-check properties introduced through a spread. If this were an inline
  * literal type, a field added here would ship on the wire without ever touching
- * the contract or the DTO. Deriving it means adding a field is impossible
- * without adding it to `contracts/realtime.ts` first.
+ * the contract or the DTO. Deriving it means adding a field requires adding it
+ * to `contracts/realtime.ts` first.
  */
 type MessageAIResponseMetadata = Omit<
   SessionEventPublishData<'message.ai_response'>,
   'sessionId' | 'timestamp' | 'excludeUserId' | 'forUserId' | 'message'
 >;
+
+/**
+ * Rejects metadata keys the contract does not declare, including via a widened
+ * variable — excess-property checking alone only covers fresh object literals.
+ */
+type NoExtraMetadataKeys<T> = {
+  [K in Exclude<keyof T, keyof MessageAIResponseMetadata>]?: never;
+};
 
 /**
  * Publish an AI response message via Ably for fire-and-forget message flow.
@@ -760,11 +785,11 @@ type MessageAIResponseMetadata = Omit<
  * @param message - The AI response message DTO
  * @param metadata - Optional metadata for UI updates (feel heard check, invitation, etc.)
  */
-export async function publishMessageAIResponse(
+export async function publishMessageAIResponse<T extends MessageAIResponseMetadata>(
   sessionId: string,
   forUserId: string,
   message: MessageDTO,
-  metadata?: MessageAIResponseMetadata
+  metadata?: T & NoExtraMetadataKeys<T>
 ): Promise<void> {
   const ably = getAbly();
 

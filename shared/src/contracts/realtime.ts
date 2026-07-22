@@ -31,9 +31,15 @@
  *    that changes a field's type will be dropped rather than coerced.
  *
  * 2. **`SessionEventPublishData<E>` — the compile-time publisher type.** Derived
- *    from the same shape WITHOUT passthrough, so an object literal at a publish
- *    call site gets TypeScript excess-property checking. Publishing an unknown
- *    event name, or a payload with a misspelled/unknown key, is a compile error.
+ *    from the same shape WITHOUT passthrough, so a publish call site gets
+ *    TypeScript excess-property checking. Publishing an unknown event name, or a
+ *    payload with a misspelled/unknown key, is a compile error.
+ *
+ *    Excess-property checking alone only covers FRESH OBJECT LITERALS — a widened
+ *    variable (`const d = { typo: 1 }; publish(id, evt, d)`) would pass by width
+ *    subtyping and put an undeclared field on the wire. The publishers therefore
+ *    also apply `NoExtraSessionEventKeys`, which maps surplus keys to `never` and
+ *    closes that route too.
  *
  * The split is the point. Strict where we can fail the build, permissive where a
  * failure would mean a user staring at a chat that never updates.
@@ -673,6 +679,36 @@ type SessionEventEnvelopeOverrides = {
 export type SessionEventPublishData<E extends SessionEventType> = E extends SessionEventType
   ? z.input<z.ZodObject<SessionEventShapes[E]>> & SessionEventEnvelopeOverrides
   : never;
+
+/**
+ * Every key any member of `E` declares, unioned.
+ *
+ * Distributes before taking `keyof`, because `keyof (A | B)` is the
+ * INTERSECTION of their keys — which would wrongly reject a key valid for only
+ * one member at the union-event publish sites.
+ */
+type SessionEventKeys<E extends SessionEventType> = E extends SessionEventType
+  ? keyof SessionEventPublishData<E>
+  : never;
+
+/**
+ * Rejects keys the contract does not declare, even when the payload is a
+ * VARIABLE rather than a fresh object literal.
+ *
+ * TypeScript's excess-property check only fires on fresh literals, so
+ * `const d = { typo: 1 }; publish(id, evt, d)` would otherwise compile by width
+ * subtyping and put an undeclared field on the wire. Mapping the surplus keys to
+ * `never` closes that: a payload carrying one cannot satisfy the parameter.
+ */
+export type NoExtraSessionEventKeys<E extends SessionEventType, T> = {
+  [K in Exclude<keyof T, SessionEventKeys<E>>]?: never;
+};
+
+type UserEventKeys<E extends UserEventType> = E extends UserEventType ? keyof UserEventPublishData<E> : never;
+
+export type NoExtraUserEventKeys<E extends UserEventType, T> = {
+  [K in Exclude<keyof T, UserEventKeys<E>>]?: never;
+};
 
 /** A full session event as a discriminated union on the event name. */
 export type SessionRealtimeEvent = {
