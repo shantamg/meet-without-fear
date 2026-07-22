@@ -833,11 +833,25 @@ export function useUserSessionUpdates(
           const validated = isKnownUserEventName(eventName)
             ? parseUserEventData(eventName, message.data)
             : (message.data as UserEventData | null);
+
           if (!validated) {
-            console.warn('[UserSessionUpdates] Dropping malformed event payload:', message.name);
-            return;
+            // memory.suggested is the only user event whose handler reads the
+            // payload, so it is the only one worth dropping. Every other user
+            // event just triggers a session-list refetch and ignores its data —
+            // dropping those would lose a refresh for no safety benefit.
+            if (eventName === 'memory.suggested') {
+              console.warn(
+                '[UserSessionUpdates] Dropping malformed memory.suggested payload'
+              );
+              return;
+            }
+            console.warn(
+              '[UserSessionUpdates] Malformed payload; refetching anyway:',
+              message.name
+            );
           }
-          handleEvent(eventName, validated as UserEventData);
+
+          handleEvent(eventName, (validated ?? {}) as UserEventData);
         });
 
         console.log('[UserSessionUpdates] Subscription setup complete');

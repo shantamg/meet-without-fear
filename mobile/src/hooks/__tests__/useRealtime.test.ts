@@ -5,8 +5,15 @@
  * Note: These tests use a mock Ably client which simulates async connection.
  */
 
+import React from 'react';
 import { renderHook, act } from '@testing-library/react-native';
-import { useRealtime, usePartnerTyping, usePartnerPresence } from '../useRealtime';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  useRealtime,
+  usePartnerTyping,
+  usePartnerPresence,
+  useUserSessionUpdates,
+} from '../useRealtime';
 import { ConnectionStatus } from '@meet-without-fear/shared';
 
 // Mock the Ably singleton
@@ -390,6 +397,49 @@ describe('useRealtime', () => {
       expect(onAIResponse).toHaveBeenCalledTimes(1);
       expect(onAIResponse).toHaveBeenCalledWith(
         expect.objectContaining({ forUserId: currentUserId })
+      );
+    });
+
+    it('routes a memory suggestion from the user channel and drops a malformed one', async () => {
+      const { getAblyClientSync } = jest.requireMock('../../lib/ably');
+      const channel = getAblyClientSync().channels.get();
+      const onMemorySuggestion = jest.fn();
+
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const wrapper = ({ children }: { children: React.ReactNode }) =>
+        React.createElement(QueryClientProvider, { client: queryClient }, children);
+
+      renderHook(() => useUserSessionUpdates({ onMemorySuggestion }), { wrapper });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const call = channel.subscribe.mock.calls.find(
+        (args: unknown[]) => typeof args[0] === 'function'
+      );
+      if (!call) throw new Error('user channel handler was never registered');
+      const handler = call[0];
+
+      act(() => {
+        handler({
+          name: 'memory.suggested',
+          data: {
+            sessionId: 'session-123',
+            timestamp: 1750000000000,
+            suggestion: { id: 'mem-1', suggestedContent: 'x' },
+          },
+        });
+        // No sessionId — unusable, and this is the one user event whose handler
+        // reads the payload, so it must be dropped rather than passed through.
+        handler({ name: 'memory.suggested', data: { suggestion: { id: 'mem-2' } } });
+      });
+
+      expect(onMemorySuggestion).toHaveBeenCalledTimes(1);
+      expect(onMemorySuggestion).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'mem-1', sessionId: 'session-123' })
       );
     });
 
