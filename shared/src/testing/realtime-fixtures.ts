@@ -368,9 +368,7 @@ export const sessionEventFixtures: Record<SessionEventType, Array<Record<string,
   ],
 
   'partner.needs_confirmed': [{ ...envelope(), stage: 3, confirmedBy: USER_A }],
-  'partner.needs_shared': [
-    { ...envelope(), stage: 3, sharedBy: USER_A, needsRevealReady: true },
-  ],
+  'partner.needs_shared': [{ ...envelope(), stage: 3, sharedBy: USER_A, needsRevealReady: true }],
   'partner.needs_validated': [
     {
       ...envelope(),
@@ -444,9 +442,7 @@ export const sessionEventFixtures: Record<SessionEventType, Array<Record<string,
     { ...envelope(), pausedBy: USER_A, pausedAt: '2026-05-30T12:00:00.000Z' },
     { ...envelope(), pausedBy: USER_A, reason: 'Taking a break' },
   ],
-  'session.resumed': [
-    { ...envelope(), resumedBy: USER_A, resumedAt: '2026-05-30T12:00:00.000Z' },
-  ],
+  'session.resumed': [{ ...envelope(), resumedBy: USER_A, resumedAt: '2026-05-30T12:00:00.000Z' }],
   'session.resolved': [
     // controllers/sessions.ts
     { ...envelope(), resolvedBy: USER_A, resolvedAt: '2026-05-30T12:00:00.000Z' },
@@ -558,9 +554,7 @@ export const sessionEventFixtures: Record<SessionEventType, Array<Record<string,
   ],
 
   // --- Context assembly -----------------------------------------------------
-  'context.updated': [
-    { ...envelope(), userId: USER_A, assembledAt: '2026-05-30T12:00:00.000Z' },
-  ],
+  'context.updated': [{ ...envelope(), userId: USER_A, assembledAt: '2026-05-30T12:00:00.000Z' }],
 
   // --- Notifications --------------------------------------------------------
   'notification.pending_action': [

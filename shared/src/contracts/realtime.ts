@@ -81,10 +81,9 @@ import type { AffectedNeed } from '../dto/need-edits';
  * opaque object.
  */
 function opaqueObject<T>(label: string): z.ZodType<T> {
-  return z.custom<T>(
-    (value) => typeof value === 'object' && value !== null && !Array.isArray(value),
-    { message: `${label} must be an object` }
-  );
+  return z.custom<T>(value => typeof value === 'object' && value !== null && !Array.isArray(value), {
+    message: `${label} must be an object`,
+  });
 }
 
 /**
@@ -107,8 +106,7 @@ export const realtimeInlineMessageSchema = z
   .passthrough();
 
 const empathyStatus = () => opaqueObject<EmpathyExchangeStatusResponse>('empathyStatus');
-const empathyStatusMap = () =>
-  opaqueObject<Record<string, EmpathyExchangeStatusResponse>>('empathyStatuses');
+const empathyStatusMap = () => opaqueObject<Record<string, EmpathyExchangeStatusResponse>>('empathyStatuses');
 const identifiedNeed = () => opaqueObject<IdentifiedNeedDTO>('need');
 const affectedNeed = () => opaqueObject<AffectedNeed>('affectedNeed');
 const messageDto = () => opaqueObject<MessageDTO>('message');
@@ -636,12 +634,10 @@ export const SESSION_EVENT_DATA_SCHEMAS = Object.fromEntries(
   Object.entries(SESSION_EVENT_SHAPES).map(([name, shape]) => [
     name,
     z.object({ ...sessionEventEnvelopeShape, ...(shape as z.ZodRawShape) }).passthrough(),
-  ])
+  ]),
 ) as unknown as { [E in SessionEventType]: z.ZodType<SessionEventDataMap[E]> };
 
-export const SESSION_EVENT_NAMES = Object.keys(
-  SESSION_EVENT_SHAPES
-) as readonly SessionEventType[];
+export const SESSION_EVENT_NAMES = Object.keys(SESSION_EVENT_SHAPES) as readonly SessionEventType[];
 
 /**
  * Envelope fields a publisher may set explicitly. `sessionId` is accepted
@@ -726,22 +722,19 @@ export interface UserEventEnvelope {
 }
 
 export type UserEventDataMap = {
-  [E in UserEventType]: UserEventEnvelope &
-    z.infer<z.ZodObject<UserEventShapes[E]>> & { [key: string]: unknown };
+  [E in UserEventType]: UserEventEnvelope & z.infer<z.ZodObject<UserEventShapes[E]>> & { [key: string]: unknown };
 };
 
 export const USER_EVENT_DATA_SCHEMAS = Object.fromEntries(
   Object.entries(USER_EVENT_SHAPES).map(([name, shape]) => [
     name,
     z.object({ ...userEventEnvelopeShape, ...(shape as z.ZodRawShape) }).passthrough(),
-  ])
+  ]),
 ) as unknown as { [E in UserEventType]: z.ZodType<UserEventDataMap[E]> };
 
 export const USER_EVENT_NAMES = Object.keys(USER_EVENT_SHAPES) as readonly UserEventType[];
 
-export type UserEventPublishData<E extends UserEventType> = z.input<
-  z.ZodObject<UserEventShapes[E]>
-> &
+export type UserEventPublishData<E extends UserEventType> = z.input<z.ZodObject<UserEventShapes[E]>> &
   UserEventEnvelope;
 
 // ============================================================================
@@ -822,16 +815,13 @@ export function parseSessionEvent(eventName: string, raw: unknown): ParsedSessio
  */
 export function parseSessionEventData<E extends SessionEventType>(
   eventName: E,
-  raw: unknown
+  raw: unknown,
 ): SessionEventDataMap[E] | null {
   const result = SESSION_EVENT_DATA_SCHEMAS[eventName].safeParse(raw);
   return result.success ? (result.data as SessionEventDataMap[E]) : null;
 }
 
-export function parseUserEventData<E extends UserEventType>(
-  eventName: E,
-  raw: unknown
-): UserEventDataMap[E] | null {
+export function parseUserEventData<E extends UserEventType>(eventName: E, raw: unknown): UserEventDataMap[E] | null {
   const result = USER_EVENT_DATA_SCHEMAS[eventName].safeParse(raw);
   return result.success ? (result.data as UserEventDataMap[E]) : null;
 }
@@ -847,31 +837,24 @@ export function parseUserEventData<E extends UserEventType>(
  * visible. `parseSessionEvent` delivers these via the unknown-event path, so the
  * dead branches keep their current (never-taken) behaviour.
  */
-export const MOBILE_ONLY_EVENT_NAMES = [
-  'partner.marked_ready',
-  'session.needs_revealed',
-] as const;
+export const MOBILE_ONLY_EVENT_NAMES = ['partner.marked_ready', 'session.needs_revealed'] as const;
 
 // ============================================================================
 // Compile-time exhaustiveness
 // ============================================================================
 
 /** Fails the build if a `SessionEventType` member has no schema. */
-const _assertEveryEventHasASchema: Record<SessionEventType, z.ZodTypeAny> =
-  SESSION_EVENT_DATA_SCHEMAS;
+const _assertEveryEventHasASchema: Record<SessionEventType, z.ZodTypeAny> = SESSION_EVENT_DATA_SCHEMAS;
 void _assertEveryEventHasASchema;
 
 /** Fails the build if a schema exists for a name that is not a `SessionEventType`. */
 type UnknownSessionEventSchemaKeys = Exclude<keyof SessionEventShapes, SessionEventType>;
-const _assertNoUnknownEventSchemas: UnknownSessionEventSchemaKeys extends never ? true : never =
-  true;
+const _assertNoUnknownEventSchemas: UnknownSessionEventSchemaKeys extends never ? true : never = true;
 void _assertNoUnknownEventSchemas;
 
-const _assertEveryUserEventHasASchema: Record<UserEventType, z.ZodTypeAny> =
-  USER_EVENT_DATA_SCHEMAS;
+const _assertEveryUserEventHasASchema: Record<UserEventType, z.ZodTypeAny> = USER_EVENT_DATA_SCHEMAS;
 void _assertEveryUserEventHasASchema;
 
 type UnknownUserEventSchemaKeys = Exclude<keyof UserEventShapes, UserEventType>;
-const _assertNoUnknownUserEventSchemas: UnknownUserEventSchemaKeys extends never ? true : never =
-  true;
+const _assertNoUnknownUserEventSchemas: UnknownUserEventSchemaKeys extends never ? true : never = true;
 void _assertNoUnknownUserEventSchemas;
