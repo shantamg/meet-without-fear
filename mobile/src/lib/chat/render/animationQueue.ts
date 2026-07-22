@@ -232,10 +232,13 @@ export interface MarkSeenContext extends AnimationQueueContext {
  * visible messages one by one.
  *
  * Every `shouldAnimate` call here sees the caller's bookkeeping as it was at the
- * start of the pass; the caller records the whole returned batch afterwards. That
- * only differs from marking each id as it is found if one row's identity could
- * appear as another row's id or identity in the same list, which would already
- * mean two rows sharing a FlatList key.
+ * start of the pass; the caller records the whole returned batch afterwards.
+ * That differs from marking each id as it is found only if one row's id or
+ * identity can also be another row's id or identity. Under the registry's
+ * canonical mapping — `getAnimationIdentity` is idempotent, so every id resolves
+ * to one fixed identity — that means two rows sharing a FlatList key, which is
+ * already broken. A caller supplying a non-idempotent mapping would not have
+ * that guarantee.
  */
 export function selectItemIdsToMarkSeen(
   items: ChatListItem[],
