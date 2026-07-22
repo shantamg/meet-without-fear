@@ -232,30 +232,22 @@ describe('stream-turn-persistence', () => {
     });
 
     /**
-     * CHARACTERIZATION of a KNOWN PRE-EXISTING DEFECT — do not "fix" this test.
-     *
-     * When the client disconnects mid-stream, `runStreamTurnModel` stops
-     * accumulating visible text, and whatever partial text it had is persisted
-     * here as if it were a complete response. There is no truncation marker and
-     * no completeness flag on the row, so a later reader cannot distinguish a
-     * truncated turn from a short one. Pinned so the behaviour change is
-     * visible when it is eventually fixed.
+     * This service is given text and has no way to know whether the stream
+     * that produced it completed. That is exactly why the disconnect-
+     * truncation defect is invisible here, and why it is pinned across the
+     * seams in stream-turn-known-defects.test.ts instead of in this file.
      */
-    it('CHARACTERIZATION (known defect): persists a disconnect-truncated response as if complete', async () => {
-      const truncated = 'I hear that you felt';
-
+    it('records no completeness information about the stream that produced the text', async () => {
       await saveAiTurnMessage({
         requestId: 'req-1',
         sessionId,
         userId,
-        accumulatedText: truncated,
+        accumulatedText: 'I hear that you felt',
         effectiveStage: 1,
         refiningNeedContext: null,
       });
 
       const written = (prisma.message.create as jest.Mock).mock.calls[0][0].data;
-      expect(written.content).toBe(truncated);
-      // No marker distinguishes this from a complete response.
       expect(written).not.toHaveProperty('truncated');
       expect(written).not.toHaveProperty('incomplete');
     });

@@ -198,7 +198,9 @@ describe('stream-turn-resolution', () => {
       expect(emitVisibleChunk).toHaveBeenCalledWith('Dispatched answer.');
     });
 
-    it('falls back to the streamed response when the dispatch tag is unknown', async () => {
+    // Whether a given tag is "unknown" is handleDispatch's business, not this
+    // service's; what is pinned here is the fallthrough when it declines.
+    it('falls back to the streamed response when the dispatch handler declines the tag', async () => {
       (handleDispatch as jest.Mock).mockResolvedValue(null);
       const emitVisibleChunk = jest.fn();
 
@@ -261,7 +263,7 @@ describe('stream-turn-resolution', () => {
       ).rejects.toThrow('AI response was empty after tag stripping');
     });
 
-    it('does not advance any state when the turn fails the guard', async () => {
+    it('sends nothing to the client when the turn fails the guard', async () => {
       const emitVisibleChunk = jest.fn();
 
       await expect(
@@ -269,6 +271,23 @@ describe('stream-turn-resolution', () => {
       ).rejects.toThrow();
 
       expect(emitVisibleChunk).not.toHaveBeenCalled();
+    });
+
+    /**
+     * Honest note on the failure path: the guard runs LAST, so metadata has
+     * already been mutated by the time it throws. Nothing rolls that back.
+     * It is harmless today only because the controller abandons the turn on a
+     * throw and never persists or emits this object — a constraint worth
+     * knowing before anyone reuses the metadata after a failed resolution.
+     */
+    it('leaves already-merged metadata mutations in place when the guard throws', async () => {
+      const metadata: SessionStateToolInput = {};
+
+      await expect(
+        resolveStreamTurn(params({ accumulatedText: '', metadata }))
+      ).rejects.toThrow();
+
+      expect(metadata.offerFeelHeardCheck).toBe(false);
     });
   });
 

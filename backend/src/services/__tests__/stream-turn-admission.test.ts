@@ -183,10 +183,21 @@ describe('stream-turn-admission', () => {
     it('refuses a need that does not belong to the caller\'s vessel, writing nothing', async () => {
       (prisma.stageProgress.findFirst as jest.Mock).mockResolvedValue({ id: 'p', stage: 3, gatesSatisfied: {} });
       (prisma.userVessel.findUnique as jest.Mock).mockResolvedValue({ id: 'vessel-mine' });
-      // The need exists, but not inside the caller's vessel, so the scoped
-      // lookup finds nothing. This is the privacy boundary: a caller cannot
-      // pull a partner-owned need into their own turn.
-      (prisma.identifiedNeed.findFirst as jest.Mock).mockResolvedValue(null);
+      // The partner's need genuinely exists in the table. The mock honours the
+      // query, so it is only withheld because the production lookup constrains
+      // by the caller's own vesselId — drop that constraint and this test fails
+      // rather than passing on an unconditional null.
+      (prisma.identifiedNeed.findFirst as jest.Mock).mockImplementation(async ({ where }: any) => {
+        const partnerNeed = {
+          id: 'need-belonging-to-partner',
+          need: 'space to think',
+          category: 'AUTONOMY',
+          vesselId: 'vessel-partner',
+        };
+        if (where.id !== partnerNeed.id) return null;
+        if (where.vesselId !== undefined && where.vesselId !== partnerNeed.vesselId) return null;
+        return partnerNeed;
+      });
 
       const result = await admitStreamTurn(
         admissionParams({ body: { content: 'refine that', refiningNeedId: 'need-belonging-to-partner' } })

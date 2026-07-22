@@ -64,7 +64,7 @@ describe('stream-turn-background', () => {
       expect(scheduleStreamTurnBackgroundJobs(params())).toBeUndefined();
     });
 
-    it('returns before the classifier has finished', async () => {
+    it('returns before the classifier has finished, having started it', async () => {
       let classifierFinished = false;
       (runPartnerSessionClassifier as jest.Mock).mockImplementation(async () => {
         await new Promise((resolve) => setTimeout(resolve, 10));
@@ -76,9 +76,12 @@ describe('stream-turn-background', () => {
 
       // Synchronously after the call, the slow work has not completed.
       expect(classifierFinished).toBe(false);
+      // ...but it was genuinely scheduled, so this is not passing by omission.
+      await settle();
+      expect(runPartnerSessionClassifier).toHaveBeenCalled();
     });
 
-    it('returns before the summary/embedding chain has finished', async () => {
+    it('returns before the summary/embedding chain has finished, having started it', async () => {
       let summaryFinished = false;
       (updateSessionSummary as jest.Mock).mockImplementation(async () => {
         await new Promise((resolve) => setTimeout(resolve, 10));
@@ -88,6 +91,7 @@ describe('stream-turn-background', () => {
       scheduleStreamTurnBackgroundJobs(params());
 
       expect(summaryFinished).toBe(false);
+      expect(updateSessionSummary).toHaveBeenCalled();
     });
   });
 

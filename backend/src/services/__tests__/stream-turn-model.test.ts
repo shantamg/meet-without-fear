@@ -158,17 +158,10 @@ describe('stream-turn-model', () => {
       expect(result.metadata.proposedNeed).toBeUndefined();
     });
 
-    /**
-     * CHARACTERIZATION of a KNOWN PRE-EXISTING QUIRK — do not "fix" this test.
-     *
-     * A malformed boolean is correctly dropped here (left `undefined`), but it
-     * is not distinguishable downstream from "the model never said anything".
-     * `resolveStreamTurn` then backfills `undefined` from the legacy micro-tag
-     * parser, which reports `false` when the tag is absent — so malformed
-     * input silently becomes a definite `false` rather than staying unknown.
-     * Pinned at the seam where the information is lost.
-     */
-    it('CHARACTERIZATION (known quirk): malformed boolean input is indistinguishable from absent, and is later backfilled to false', async () => {
+    // The downstream consequence of this refusal — malformed input becoming a
+    // definite `false` once resolution backfills it — is a known quirk pinned
+    // in stream-turn-known-defects.test.ts, which composes both services.
+    it('refuses a malformed boolean rather than coercing it to true', async () => {
       (getModelCompletionWithTools as jest.Mock).mockResolvedValue({
         text: null,
         toolInvocations: [{ name: SESSION_STATE_TOOL_NAME, input: { offerFeelHeardCheck: 'yes please' } }],
@@ -176,10 +169,7 @@ describe('stream-turn-model', () => {
 
       const result = await runStreamTurnModel(params());
 
-      // Same shape as if the model had said nothing at all — the "malformed"
-      // signal is gone by the time resolution backfills it to `false`.
       expect(result.metadata.offerFeelHeardCheck).toBeUndefined();
-      expect('offerFeelHeardCheck' in result.metadata).toBe(true);
     });
   });
 
@@ -263,6 +253,9 @@ describe('stream-turn-model', () => {
         params({ emitVisibleChunk: (t: string) => emitted.push(t) })
       );
 
+      // Assert the actual content too: without this, deleting both emission
+      // and accumulation would leave '' === '' and pass.
+      expect(result.accumulatedText).toBe('Part one. Part two.');
       expect(emitted.join('')).toBe(result.accumulatedText);
     });
   });
@@ -294,14 +287,16 @@ describe('stream-turn-model', () => {
     });
 
     /**
-     * CHARACTERIZATION of a KNOWN PRE-EXISTING DEFECT — do not "fix" this test.
+     * The full defect — this truncated text then being persisted as a
+     * complete AI message — is pinned in stream-turn-known-defects.test.ts.
+     * Here we only pin the model half: text produced after the disconnect is
+     * dropped from the returned response rather than merely unsent.
      *
-     * The disconnect check short-circuits before `accumulatedText` accumulates,
-     * so text produced after the client goes away is dropped from the returned
-     * response. The caller then persists that truncated text as the AI message.
-     * See the matching test in stream-turn-persistence.test.ts.
+     * Asserted as a strict prefix rather than an exact string so a change to
+     * how the sanitizer batches deltas does not fail this test for the wrong
+     * reason.
      */
-    it('CHARACTERIZATION (known defect): drops post-disconnect text from the response that will be persisted', async () => {
+    it('drops post-disconnect text from the returned response, not just from the wire', async () => {
       (getSonnetStreamingResponse as jest.Mock).mockReturnValue(
         streamOf(text(FIRST), text(SECOND), text(THIRD))
       );
@@ -314,7 +309,10 @@ describe('stream-turn-model', () => {
         params({ emitVisibleChunk, isClientDisconnected: () => disconnected })
       );
 
-      expect(result.accumulatedText.trim()).toBe(`${FIRST}${SECOND}`.trim());
+      const full = `${FIRST}${SECOND}${THIRD}`;
+      expect(result.accumulatedText.length).toBeGreaterThan(0);
+      expect(result.accumulatedText.length).toBeLessThan(full.length);
+      expect(full).toContain(result.accumulatedText.trim());
       expect(result.accumulatedText).not.toContain('kept happening');
     });
 
