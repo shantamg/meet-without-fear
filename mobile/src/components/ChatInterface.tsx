@@ -13,14 +13,20 @@ import {
   LayoutChangeEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { MessageDTO, SharedContentDeliveryStatus } from '@meet-without-fear/shared';
 import { MessageRole } from '@meet-without-fear/shared';
-import { ChatBubble, ChatBubbleMessage, MessageDeliveryStatus } from './ChatBubble';
+import { ChatBubble, ChatBubbleMessage } from './ChatBubble';
 import { TypingIndicator } from './TypingIndicator';
 import { ChatInput } from './ChatInput';
 import { EmotionSlider } from './EmotionSlider';
 import { ChatIndicator, ChatIndicatorType } from './ChatIndicator';
 import { EmpathyValidationCard } from './EmpathyValidationCard';
+import { assembleChatItems } from '../lib/chat/render/chatItems';
+import {
+  isCustomCard,
+  isCustomEmptyState,
+  isIndicator,
+  isValidationCard,
+} from '../lib/chat/render/types';
 import { createStyles } from '../theme/styled';
 import { designFonts, useAppAppearance } from '../theme';
 import { useSpeech, useAutoSpeech } from '../hooks/useSpeech';
@@ -30,63 +36,27 @@ import { hasLinkedKeyboardController, KeyboardStickyComposer } from '../utils/ke
 // ============================================================================
 // Types
 // ============================================================================
-
-export interface ChatMessage extends MessageDTO {
-  status?: MessageDeliveryStatus;
-  /** Delivery status for shared content (empathy statements, shared context) */
-  sharedContentDeliveryStatus?: SharedContentDeliveryStatus;
-  /** Whether the shared artifact was sent by the current user or received from partner */
-  sharedContentDirection?: 'sent' | 'received';
-}
+// Item shapes, type guards, and ordering live in ../lib/chat/render so they can
+// be tested without React Native. They are re-exported here because this module
+// is the public entry point every caller already imports from.
 
 export { ChatIndicatorType } from './ChatIndicator';
+export type {
+  ChatCustomCardItem,
+  ChatIndicatorItem,
+  ChatListItem,
+  ChatMessage,
+  ChatValidationCardItem,
+  CustomEmptyStateItem,
+} from '../lib/chat/render/types';
 
-export interface ChatIndicatorItem {
-  type: 'indicator';
-  indicatorType: ChatIndicatorType;
-  id: string;
-  timestamp?: string;
-  /** Optional metadata for dynamic indicator text */
-  metadata?: {
-    /** Whether this content is from the current user (vs partner) */
-    isFromMe?: boolean;
-    /** Partner's display name (for "Context from {name}" text) */
-    partnerName?: string;
-    /** Stage name for stage-chapter indicators */
-    stageName?: string;
-    /** Stage accent color for stage-chapter bar background */
-    stageColor?: string;
-  };
-}
-
-export interface CustomEmptyStateItem {
-  type: 'custom-empty-state';
-  id: string;
-}
-
-export interface ChatValidationCardItem {
-  type: 'validation-card';
-  id: string;
-  timestamp: string;
-  partnerName: string;
-  empathyContent: string;
-  status: 'pending' | 'validated' | 'feedback-given' | 'superseded';
-  attemptId: string;
-}
-
-export interface ChatCustomCardItem {
-  type: 'custom-card';
-  id: string;
-  timestamp: string;
-  /** Whether this card participates in the same animation queue as AI messages. */
-  animate?: boolean;
-  render: (options?: {
-    skipAnimation: boolean;
-    onAnimationComplete?: () => void;
-  }) => React.ReactNode;
-}
-
-export type ChatListItem = ChatMessage | ChatIndicatorItem | ChatValidationCardItem | ChatCustomCardItem | CustomEmptyStateItem;
+import type {
+  ChatCustomCardItem,
+  ChatIndicatorItem,
+  ChatListItem,
+  ChatMessage,
+  ChatValidationCardItem,
+} from '../lib/chat/render/types';
 
 const AUXILIARY_CONTROLS_LAYOUT_ANIMATION_MS = 110;
 
@@ -104,43 +74,6 @@ const auxiliaryControlsLayoutAnimation = {
     property: LayoutAnimation.Properties.opacity,
   },
 };
-
-function isIndicator(item: ChatListItem): item is ChatIndicatorItem {
-  return 'type' in item && item.type === 'indicator';
-}
-
-function isValidationCard(item: ChatListItem): item is ChatValidationCardItem {
-  return 'type' in item && item.type === 'validation-card';
-}
-
-function isCustomCard(item: ChatListItem): item is ChatCustomCardItem {
-  return 'type' in item && item.type === 'custom-card';
-}
-
-function isCustomEmptyState(item: ChatListItem): item is CustomEmptyStateItem {
-  return 'type' in item && item.type === 'custom-empty-state';
-}
-
-function getSameMomentSortRank(item: ChatListItem): number {
-  if (isIndicator(item)) {
-    switch (item.indicatorType) {
-      case 'invitation-sent':
-      case 'invitation-accepted':
-      case 'feel-heard':
-        return 0;
-      case 'stage-chapter':
-        return 1;
-      default:
-        return 1;
-    }
-  }
-
-  // Validation cards should appear before the same-moment AI explanation so
-  // the user sees the thing being reviewed first, then the framing text.
-  if (isValidationCard(item)) return 1.5;
-  if (isCustomCard(item)) return 3;
-  return 2;
-}
 
 interface ChatInterfaceProps {
   /** Session ID - used for persistent animation state tracking across remounts */
@@ -514,64 +447,17 @@ export function ChatInterface({
     seenAnimatedItemIdsRef.current.add(animationIdentity);
   }, []);
 
-  // STABLE SORT: Ensure order never flip-flops if timestamps are identical
-  const listItems = useMemo((): ChatListItem[] => {
-    // 1. Combine messages, indicators, and validation cards
-    const items: ChatListItem[] = [...messages, ...indicators, ...(validationCards || []), ...(customCards || [])];
-
-    // 2. Sort Oldest First so native sticky headers own the visual start of
-    // each section. New messages are kept at the bottom via explicit scroll.
-    items.sort((a, b) => {
-      const aTime = 'timestamp' in a && a.timestamp ? new Date(a.timestamp).getTime() : 0;
-      const bTime = 'timestamp' in b && b.timestamp ? new Date(b.timestamp).getTime() : 0;
-      // Primary sort: Time (oldest first). Chat messages must keep exact
-      // chronological order; otherwise a fast AI reply can land before the
-      // user message that triggered it and get suppressed by the animation
-      // queue's "user already replied" guard.
-      const timeDiff = aTime - bTime;
-
-      const rankDiff = getSameMomentSortRank(a) - getSameMomentSortRank(b);
-      if (Math.abs(timeDiff) <= 1000 && rankDiff !== 0) return rankDiff;
-      if (timeDiff !== 0) return timeDiff;
-
-      // For items within 1 second: indicators should appear above messages at
-      // the same time.
-      const aIsIndicator = isIndicator(a);
-      const bIsIndicator = isIndicator(b);
-      if (aIsIndicator && !bIsIndicator) return -1;
-      if (bIsIndicator && !aIsIndicator) return 1;
-
-      // Validation cards should appear ABOVE messages at the same time.
-      // The follow-up AI copy explains the card after the user sees it.
-      const aIsValidation = isValidationCard(a);
-      const bIsValidation = isValidationCard(b);
-      if (aIsValidation && !bIsValidation) return -1;
-      if (bIsValidation && !aIsValidation) return 1;
-
-      // Custom cards should appear below the prompt/message that introduced them.
-      const aIsCustomCard = isCustomCard(a);
-      const bIsCustomCard = isCustomCard(b);
-      if (aIsCustomCard && !bIsCustomCard) return 1;
-      if (bIsCustomCard && !aIsCustomCard) return -1;
-
-      // Fallback: ID comparison for stability
-      return a.id.localeCompare(b.id);
-    });
-
-    // 3. Inject Compact Item (Custom Empty State)
-    // Condition: We have a custom state and NO messages
-    // This handles both:
-    // - New sessions (no indicators): Compact appears as first item
-    // - Accepted invitations (with indicators): Compact appears below indicators
-    if (customEmptyState && messages.length === 0) {
-      items.push({
-        type: 'custom-empty-state',
-        id: 'custom-empty-state-item',
-      });
-    }
-
-    return items;
-  }, [messages, indicators, validationCards, customCards, customEmptyState, lastSeenChatItemId, lastViewedAt]);
+  // `lastSeenChatItemId`/`lastViewedAt` do not affect assembly, but they stay in
+  // the dependency list so the read-boundary changes still yield a fresh list
+  // reference for the downstream scroll and animation effects.
+  const listItems = useMemo((): ChatListItem[] => assembleChatItems({
+    messages,
+    indicators,
+    validationCards,
+    customCards,
+    hasCustomEmptyState: Boolean(customEmptyState),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [messages, indicators, validationCards, customCards, customEmptyState, lastSeenChatItemId, lastViewedAt]);
 
   // Track when we're actively loading history to prevent scroll interference
   const isLoadingHistoryRef = useRef(false);
