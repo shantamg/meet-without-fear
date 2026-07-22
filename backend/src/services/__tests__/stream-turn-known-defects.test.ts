@@ -1,19 +1,22 @@
 /**
- * CHARACTERIZATION of KNOWN PRE-EXISTING DEFECTS in the streaming turn.
+ * CHARACTERIZATION of a KNOWN PRE-EXISTING QUIRK in the streaming turn:
+ * malformed boolean tool input becoming a definite `false`.
  *
- * DO NOT "fix" these tests. Each one composes the real services in the same
- * order the controller does (model -> resolution -> persistence) because both
- * defects only exist ACROSS the seams: no single service is wrong on its own,
- * so a single-service test cannot demonstrate either one.
+ * DO NOT "fix" these tests. The quirk exists ACROSS a seam — the tool parser
+ * is right to refuse the value, and resolution is right to backfill an absent
+ * one; the loss happens between them — so it is pinned by composing the real
+ * model and resolution services in the order the controller runs them.
  *
- * When a defect is genuinely fixed, the matching test here should fail. That
- * failure is the signal to delete the test, not to loosen it.
+ * When the quirk is genuinely fixed, these tests should fail. That failure is
+ * the signal to delete them, not to loosen them.
+ *
+ * The other known defect (a mid-stream disconnect truncating the persisted AI
+ * message) is a property of the controller's orchestration and is pinned
+ * against the real `sendMessageStream` — see the note above the second test.
  */
 
 import { runStreamTurnModel } from '../stream-turn-model';
 import { resolveStreamTurn } from '../stream-turn-resolution';
-import { saveAiTurnMessage } from '../stream-turn-persistence';
-import { prisma } from '../../lib/prisma';
 import { getModelCompletionWithTools, getSonnetStreamingResponse } from '../../lib/bedrock';
 import { SESSION_STATE_TOOL_NAME } from '../stage-tools';
 
@@ -23,10 +26,6 @@ jest.mock('../../lib/bedrock', () => ({
   getModelCompletionWithTools: jest.fn().mockResolvedValue({ text: null, toolInvocations: [] }),
   getSonnetStreamingResponse: jest.fn(),
   BrainActivityCallType: { ORCHESTRATED_RESPONSE: 'ORCHESTRATED_RESPONSE' },
-}));
-
-jest.mock('../brain-service', () => ({
-  brainService: { broadcastMessage: jest.fn() },
 }));
 
 jest.mock('../dispatch-handler', () => ({
@@ -81,7 +80,6 @@ describe('streaming turn — known pre-existing defects', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     (getModelCompletionWithTools as jest.Mock).mockResolvedValue({ text: null, toolInvocations: [] });
-    (prisma.message.create as jest.Mock).mockResolvedValue({ id: 'ai-1', content: 'x' });
   });
 
   /**

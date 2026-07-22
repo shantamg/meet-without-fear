@@ -59,12 +59,24 @@ describe('stream-turn-background', () => {
     (prisma.userVessel.findUnique as jest.Mock).mockResolvedValue({ notableFacts: [] });
   });
 
-  // These tests deliberately schedule work that outlives the call, including a
-  // deliberately slow job. Drain it here so a job scheduled by one test cannot
-  // resolve into the next test's mock implementations.
+  // These tests deliberately schedule work that outlives the call. Any job
+  // left pending is released here, deterministically, so it cannot resolve
+  // into the next test's mock implementations.
+  const pending: Array<() => void> = [];
   afterEach(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    while (pending.length > 0) pending.pop()!();
+    await settle();
   });
+
+  /** A promise the test controls, instead of relying on a timer to be slow. */
+  function deferred() {
+    let release!: () => void;
+    const promise = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    pending.push(release);
+    return { promise, release };
+  }
 
   describe('scheduling is synchronous and non-blocking', () => {
     it('returns void rather than a promise the caller could await', () => {
@@ -72,33 +84,46 @@ describe('stream-turn-background', () => {
     });
 
     it('returns before the classifier has finished, having started it', async () => {
+      const gate = deferred();
       let classifierFinished = false;
       (runPartnerSessionClassifier as jest.Mock).mockImplementation(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        await gate.promise;
         classifierFinished = true;
         return { notableFacts: [] };
       });
 
       scheduleStreamTurnBackgroundJobs(params());
-
-      // Synchronously after the call, the slow work has not completed.
-      expect(classifierFinished).toBe(false);
-      // ...but it was genuinely scheduled, so this is not passing by omission.
       await settle();
+
+      // The classifier is genuinely running (so this does not pass by
+      // omission) but has not finished, because only this test can finish it.
       expect(runPartnerSessionClassifier).toHaveBeenCalled();
+      expect(classifierFinished).toBe(false);
+
+      gate.release();
+      await settle();
+      expect(classifierFinished).toBe(true);
     });
 
     it('returns before the summary/embedding chain has finished, having started it', async () => {
+      const gate = deferred();
       let summaryFinished = false;
       (updateSessionSummary as jest.Mock).mockImplementation(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        await gate.promise;
         summaryFinished = true;
       });
 
       scheduleStreamTurnBackgroundJobs(params());
+      await settle();
 
-      expect(summaryFinished).toBe(false);
       expect(updateSessionSummary).toHaveBeenCalled();
+      expect(summaryFinished).toBe(false);
+      // The embed step is chained off the summary, so it has not run either.
+      expect(embedSessionContent).not.toHaveBeenCalled();
+
+      gate.release();
+      await settle();
+      expect(summaryFinished).toBe(true);
     });
   });
 

@@ -234,8 +234,9 @@ describe('stream-turn-persistence', () => {
     /**
      * This service is given text and has no way to know whether the stream
      * that produced it completed. That is exactly why the disconnect-
-     * truncation defect is invisible here, and why it is pinned across the
-     * seams in stream-turn-known-defects.test.ts instead of in this file.
+     * truncation defect is invisible here, and why it is pinned against the
+     * real controller in
+     * src/routes/__tests__/messages-stream-characterization.test.ts instead.
      */
     it('records no completeness information about the stream that produced the text', async () => {
       await saveAiTurnMessage({

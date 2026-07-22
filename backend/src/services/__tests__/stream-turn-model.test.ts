@@ -288,9 +288,11 @@ describe('stream-turn-model', () => {
 
     /**
      * The full defect — this truncated text then being persisted as a
-     * complete AI message — is pinned in stream-turn-known-defects.test.ts.
-     * Here we only pin the model half: text produced after the disconnect is
-     * dropped from the returned response rather than merely unsent.
+     * complete AI message — is a property of the controller's orchestration
+     * and is pinned against the real `sendMessageStream` in
+     * src/routes/__tests__/messages-stream-characterization.test.ts. Here we
+     * pin only the model half: text produced after the disconnect is dropped
+     * from the returned response rather than merely unsent.
      *
      * Asserted as a strict prefix rather than an exact string so a change to
      * how the sanitizer batches deltas does not fail this test for the wrong
