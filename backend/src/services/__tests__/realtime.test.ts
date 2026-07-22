@@ -90,7 +90,7 @@ describe('Realtime Service', () => {
       resetAblyClient();
 
       await expect(
-        publishSessionEvent(testSessionId, 'partner.signed_compact', { userId: testUserId })
+        publishSessionEvent(testSessionId, 'partner.signed_compact', { signedBy: testUserId })
       ).rejects.toThrow('ABLY_API_KEY not configured');
     });
 
@@ -198,7 +198,7 @@ describe('Realtime Service', () => {
       const mockSendPush = pushService.sendPushNotification as jest.Mock;
 
       await notifyPartner(testSessionId, testPartnerId, 'partner.needs_shared', {
-        needsCount: 3,
+        sharedBy: testUserId,
       });
 
       // Should publish to Ably, not send push

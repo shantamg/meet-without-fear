@@ -17,6 +17,11 @@ import {
   MessageDTO,
   ContextUpdatedPayload,
 } from '@meet-without-fear/shared';
+import type {
+  SessionEventPublishData,
+  UserEventPublishData,
+  SessionEventEnvelope,
+} from '@meet-without-fear/shared';
 
 /**
  * Session events for real-time communication between partners.
@@ -154,12 +159,15 @@ export async function publishTopicFrameUpdated(
   const ably = getAbly();
   try {
     const channel = ably.channels.get(REALTIME_CHANNELS.session(sessionId));
-    await channel.publish('session.topic_frame_updated', {
+    // Published directly rather than via publishSessionEvent: topic-frame drafts
+    // are high-frequency and must not touch session.updatedAt / notify members.
+    const payload: SessionEventPublishData<'session.topic_frame_updated'> = {
       sessionId,
       timestamp: Date.now(),
       topicFrame,
       confirmed,
-    });
+    };
+    await channel.publish('session.topic_frame_updated', payload);
     ablyCircuitBreaker.recordSuccess();
     logger.info(`[Realtime] Published session.topic_frame_updated to session ${sessionId}`);
   } catch (error) {
@@ -169,10 +177,18 @@ export async function publishTopicFrameUpdated(
   }
 }
 
-export async function publishSessionEvent(
+/**
+ * Publishes a session event, typed against the shared realtime contract.
+ *
+ * `event` must be a known `SessionEventType` and `data` must match that event's
+ * schema in `shared/src/contracts/realtime.ts` — an unknown event name or an
+ * unknown/misspelled payload key is a compile error. To add a field, add it to
+ * the contract first; both sides then pick it up from there.
+ */
+export async function publishSessionEvent<E extends SessionEventType>(
   sessionId: string,
-  event: SessionEvent | SessionEventType,
-  data: Record<string, unknown>,
+  event: E,
+  data: SessionEventPublishData<E>,
   excludeUserId?: string
 ): Promise<void> {
   if (process.env.E2E_AUTH_BYPASS === 'true' && !process.env.ABLY_API_KEY) {
@@ -189,7 +205,10 @@ export async function publishSessionEvent(
 
   const ably = getAbly();
 
-  const eventData: SessionEventData = {
+  // Typed as the contract envelope rather than SessionEventData: caller data is
+  // spread last and may legitimately override `timestamp` with an ISO string
+  // (controllers/sessions.ts does exactly that for invitation.confirmed).
+  const eventData: SessionEventEnvelope & Record<string, unknown> = {
     sessionId,
     timestamp: Date.now(),
     excludeUserId,
@@ -226,10 +245,10 @@ export async function publishSessionEvent(
  * @param data - The event data payload (must include sessionId)
  * @returns Promise<void>
  */
-export async function publishUserEvent(
+export async function publishUserEvent<E extends UserEventType>(
   userId: string,
-  event: UserEventType,
-  data: { sessionId: string;[key: string]: unknown }
+  event: E,
+  data: UserEventPublishData<E>
 ): Promise<void> {
   // Circuit breaker fast-fail
   const userCbStats = ablyCircuitBreaker.getStats();
@@ -593,11 +612,11 @@ export async function publishSessionResolved(
  * @param options - Optional configuration
  * @param options.excludeUserId - User ID to exclude from receiving the Ably event (typically the actor)
  */
-export async function notifyPartner(
+export async function notifyPartner<E extends SessionEvent>(
   sessionId: string,
   partnerId: string,
-  event: SessionEvent,
-  data: Record<string, unknown>,
+  event: E,
+  data: SessionEventPublishData<E>,
   options?: { excludeUserId?: string }
 ): Promise<void> {
   if (process.env.E2E_AUTH_BYPASS === 'true' && !process.env.ABLY_API_KEY) {
@@ -628,11 +647,11 @@ export async function notifyPartner(
  * @param event - The event type
  * @param data - The event data payload
  */
-export async function notifyPartnerWithFallback(
+export async function notifyPartnerWithFallback<E extends SessionEvent>(
   sessionId: string,
   partnerId: string,
-  event: SessionEvent,
-  data: Record<string, unknown>
+  event: E,
+  data: SessionEventPublishData<E>
 ): Promise<void> {
   // Always publish to Ably for clients that might reconnect
   // Note: publishSessionEvent automatically notifies all session members

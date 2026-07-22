@@ -253,8 +253,9 @@ const SESSION_EVENT_SHAPES = {
     stage: z.number().optional(),
     sharedBy: z.string().optional(),
     sharedByUserId: z.string().optional(),
-    content: z.string().optional(),
-    sharedContent: z.string().optional(),
+    // `controllers/reconciler.ts` forwards `result.sharedContent`, which is nullable.
+    content: z.string().nullish(),
+    sharedContent: z.string().nullish(),
     sharedMessage: realtimeInlineMessageSchema.optional(),
     forUserId: z.string().optional(),
     empathyStatus: empathyStatus().optional(),
@@ -590,7 +591,8 @@ const SESSION_EVENT_SHAPES = {
     actionId: z.string().optional(),
     kind: z.string().optional(),
     userId: z.string().optional(),
-    tendingEntryId: z.string().optional(),
+    // Nullable: the tending reminder payload forwards a nullable FK.
+    tendingEntryId: z.string().nullish(),
     ownerUserId: z.string().optional(),
     submittedBy: z.string().optional(),
     createdBy: z.string().optional(),
@@ -666,7 +668,7 @@ const USER_EVENT_SHAPES = {
   'session.updated': {
     kind: z.string().optional(),
     userId: z.string().optional(),
-    tendingEntryId: z.string().optional(),
+    tendingEntryId: z.string().nullish(),
     scope: z.string().optional(),
     reminderId: z.string().optional(),
     note: z.string().nullish(),
