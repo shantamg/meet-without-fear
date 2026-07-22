@@ -18,6 +18,7 @@ import {
   parseUserEventData,
   sessionEventEnvelopeSchema,
 } from '../realtime';
+import type { SessionEventPublishData } from '../realtime';
 import {
   sessionEventFixtures,
   userEventFixtures,
@@ -205,6 +206,43 @@ describe('session realtime contract', () => {
       expect(
         sessionEventEnvelopeSchema.safeParse({ sessionId: 's', excludeUserId: 42 }).success
       ).toBe(false);
+    });
+  });
+
+  /**
+   * Compile-time guards for the publisher side. These assert through
+   * `@ts-expect-error`: if the excess-property checking ever stops working, the
+   * suppressed error disappears and TypeScript fails the build on the unused
+   * directive. Nothing here runs — the assertion IS the typecheck.
+   */
+  describe('publisher type enforcement', () => {
+    it('rejects unknown, misspelled and wrongly-typed payload keys', () => {
+      const valid: SessionEventPublishData<'partner.activity'> = {
+        activeAt: '2026-05-30T12:00:00.000Z',
+      };
+      expect(valid.activeAt).toBeDefined();
+
+      // @ts-expect-error an unknown key is not part of this event's payload
+      const unknownKey: SessionEventPublishData<'partner.activity'> = { typoKey: 1 };
+      void unknownKey;
+
+      // @ts-expect-error a declared key with the wrong primitive type
+      const wrongType: SessionEventPublishData<'partner.activity'> = { activeAt: 42 };
+      void wrongType;
+    });
+
+    it('still enforces the payload when the event name is a union', () => {
+      // services/stream-turn-actions.ts publishes with a variable event name
+      // whose type is a union of the need.* events. Enforcement must not
+      // silently degrade to `any` in that case.
+      type NeedEvents = 'need.captured' | 'need.deleted';
+
+      const valid: SessionEventPublishData<NeedEvents> = { forUserId: 'u', oldId: 'n1' };
+      expect(valid.forUserId).toBe('u');
+
+      // @ts-expect-error unknown keys are rejected for a union event name too
+      const unknownKey: SessionEventPublishData<NeedEvents> = { forUserId: 'u', typoKey: 1 };
+      void unknownKey;
     });
   });
 });
