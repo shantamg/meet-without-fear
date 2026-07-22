@@ -44,6 +44,10 @@ import {
   selectNextAnimatableIdentity,
   shouldAnimateItem as shouldAnimateItemPure,
 } from '../lib/chat/render/animationQueue';
+import {
+  deriveTypingIndicatorState,
+  TYPING_INDICATOR_DELAY_MS,
+} from '../lib/chat/render/typingIndicator';
 
 // ============================================================================
 // Types
@@ -363,38 +367,13 @@ export function ChatInterface({
   // ---------------------------------------------------------------------------
   // Cache-First Architecture: Derive "waiting for AI" from last message role
   // ---------------------------------------------------------------------------
-  // If the last message is from USER, we're waiting for AI response → show typing indicator
-  // If the last message is from AI/SYSTEM, response has arrived → hide typing indicator
-  // This eliminates the need for a separate waitingForAIResponse boolean state
-  const newestChatFlowMessage = useMemo(() => {
-    if (messages.length === 0) return null;
-    // Find the newest message by timestamp among chat-flow roles (USER/AI).
-    // Synthetic messages (EMPATHY_STATEMENT, SHARED_CONTEXT, etc.) may be
-    // appended at the end of the array but have older timestamps — using
-    // array position would incorrectly suppress the typing indicator.
-    let newest: ChatMessage | null = null;
-    let newestTime = 0;
-    for (const m of messages) {
-      if (m.role !== MessageRole.USER && m.role !== MessageRole.AI) continue;
-      const t = new Date(m.timestamp).getTime();
-      if (t >= newestTime) {
-        newestTime = t;
-        newest = m;
-      }
-    }
-    return newest;
-  }, [messages]);
-  const isWaitingForAI = newestChatFlowMessage?.role === MessageRole.USER;
-  const shouldDelayTypingIndicator =
-    isWaitingForAI &&
-    !isLoading &&
-    (newestChatFlowMessage?.status === 'sending' || newestChatFlowMessage?.id.startsWith('optimistic-user-'));
-
-  // Combined loading state: explicit isLoading OR derived from last message
-  // This allows both:
-  // 1. Legacy behavior (passing isLoading for initial fetch, confirmation, etc.)
-  // 2. Cache-First behavior (deriving from last message role)
-  const showTypingIndicator = isLoading || isWaitingForAI;
+  // The indicator is never a flag the sender sets — it is read back out of the
+  // transcript, so it survives remounts, refetches, and partner updates.
+  // See lib/chat/render/typingIndicator.ts for the rules.
+  const { showTypingIndicator, shouldDelay: shouldDelayTypingIndicator } = useMemo(
+    () => deriveTypingIndicatorState(messages, { isLoading }),
+    [messages, isLoading],
+  );
   const [showDelayedTypingIndicator, setShowDelayedTypingIndicator] = useState(false);
 
   useEffect(() => {
@@ -410,7 +389,7 @@ export function ChatInterface({
 
     const timeoutId = setTimeout(() => {
       setShowDelayedTypingIndicator(true);
-    }, 420);
+    }, TYPING_INDICATOR_DELAY_MS);
 
     return () => clearTimeout(timeoutId);
   }, [showTypingIndicator, shouldDelayTypingIndicator]);
