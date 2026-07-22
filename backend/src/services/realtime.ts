@@ -184,9 +184,10 @@ export async function publishTopicFrameUpdated(
  * Publishes a session event, typed against the shared realtime contract.
  *
  * `event` must be a known `SessionEventType` and `data` must match that event's
- * schema in `shared/src/contracts/realtime.ts` — an unknown event name or an
- * unknown/misspelled payload key is a compile error. To add a field, add it to
- * the contract first; both sides then pick it up from there.
+ * schema in `shared/src/contracts/realtime.ts`. An unknown event name is a
+ * compile error, as is an unknown or misspelled payload key that is statically
+ * visible at the call site (see the scope note in the contract's docblock). To
+ * add a field, add it to the contract first; both sides then pick it up.
  */
 export async function publishSessionEvent<
   E extends SessionEventType,

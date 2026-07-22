@@ -658,9 +658,12 @@ export const userEventFixtures: Record<UserEventType, Array<Record<string, unkno
 };
 
 /**
- * Payloads that MUST be rejected by the consumer boundary. These are the only
- * shapes `parseSessionEvent` drops — everything a publisher actually emits is
- * accepted.
+ * Envelope-level payloads that MUST be rejected by the consumer boundary.
+ *
+ * Not the complete rejection surface: a known event whose DECLARED field carries
+ * the wrong type is also dropped (covered separately in the contract test). What
+ * matters is that no payload a publisher actually emits falls into either
+ * category.
  */
 export const invalidSessionEventPayloads: Array<{ label: string; payload: unknown }> = [
   { label: 'null payload', payload: null },

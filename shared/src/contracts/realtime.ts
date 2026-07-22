@@ -24,9 +24,11 @@
  *    carrying the wrong type. A payload is therefore rejected when it is not an
  *    object, when `sessionId` is missing or not a string, or when a declared field
  *    holds the wrong primitive, a malformed inline message, a non-object where an
- *    opaque DTO is expected, or an invalid `empathy.revealed.direction`. Every
- *    field below was transcribed from a real publisher and the backend typechecks
- *    against these same shapes, so no current publisher hits any of those — but
+ *    opaque DTO is expected, or an invalid `empathy.revealed.direction`. Almost
+ *    every field below was transcribed from a real publisher — the exceptions are
+ *    a handful of consumer-only reads (`partner.stage_completed.messagesByUserId`)
+ *    and the events marked as having no publisher — and the backend typechecks
+ *    against these same shapes, so no current publisher hits any of those. But
  *    the rejection surface is wider than "not an object", and a future publisher
  *    that changes a field's type will be dropped rather than coerced.
  *
@@ -59,13 +61,14 @@
  *
  * ## Why fields are almost all optional
  *
- * Most events are published from several call sites with materially different key
- * sets (`partner.stage_completed` has five publishers, `session.resolved` six).
- * The shapes below are the UNION of what is actually published, with a field
- * marked required only when every publisher of that event sets it. Optionality
- * here documents real divergence in the backend — it is not laziness. Excess-key
- * checking still catches typos, because the key SET is exact even when every
- * member is optional.
+ * A minority of events are published from several call sites with materially
+ * different key sets — but where that happens the divergence is wide
+ * (`partner.stage_completed` has five publishers, `session.resolved` six, and
+ * their payloads barely overlap). The shapes below are the UNION of what is
+ * actually published, with a field marked required only when every publisher of
+ * that event sets it. Optionality here documents real divergence in the backend —
+ * it is not laziness. Excess-key checking still catches typos, because the key
+ * SET is exact even when every member is optional.
  *
  * ## Adding an event
  *
