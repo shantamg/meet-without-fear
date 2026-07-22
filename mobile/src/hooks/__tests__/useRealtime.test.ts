@@ -234,12 +234,35 @@ describe('useRealtime', () => {
     const currentUserId = 'user-123';
     const partnerId = 'user-456';
 
+    afterEach(() => {
+      // jest.clearAllMocks() clears calls but NOT implementations, so the
+      // deliberately-throwing addBreadcrumb below would leak into later tests.
+      jest.requireMock('@sentry/react-native').addBreadcrumb.mockReset();
+    });
+
+    // The Ably mock returns one shared channel object, so subscribe calls from
+    // the session and user hooks accumulate on the same mock. Both helpers
+    // therefore record the call count before rendering and take the first
+    // handler registered after that point — otherwise a test that renders both
+    // hooks would silently drive the wrong one.
+    const handlerRegisteredAfter = (
+      channel: { subscribe: { mock: { calls: unknown[][] } } },
+      startIndex: number
+    ): ((message: { name: string; data: unknown }) => void) => {
+      const call = channel.subscribe.mock.calls
+        .slice(startIndex)
+        .find((args: unknown[]) => typeof args[0] === 'function');
+      if (!call) throw new Error('subscribe handler was never registered');
+      return call[0] as (message: { name: string; data: unknown }) => void;
+    };
+
     /** Renders the hook and returns the handler Ably was subscribed with. */
     const captureHandler = async (
       config: Parameters<typeof useRealtime>[0]
     ): Promise<(message: { name: string; data: unknown }) => void> => {
       const { getAblyClientSync } = jest.requireMock('../../lib/ably');
       const channel = getAblyClientSync().channels.get();
+      const before = channel.subscribe.mock.calls.length;
 
       renderHook(() => useRealtime(config));
       await act(async () => {
@@ -247,11 +270,7 @@ describe('useRealtime', () => {
         await Promise.resolve();
       });
 
-      const call = channel.subscribe.mock.calls.find(
-        (args: unknown[]) => typeof args[0] === 'function'
-      );
-      if (!call) throw new Error('subscribe handler was never registered');
-      return call[0];
+      return handlerRegisteredAfter(channel, before);
     };
 
     const envelope = (extra: Record<string, unknown> = {}) => ({
@@ -410,6 +429,7 @@ describe('useRealtime', () => {
     ) => {
       const { getAblyClientSync } = jest.requireMock('../../lib/ably');
       const channel = getAblyClientSync().channels.get();
+      const before = channel.subscribe.mock.calls.length;
 
       const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false } },
@@ -426,11 +446,7 @@ describe('useRealtime', () => {
         await Promise.resolve();
       });
 
-      const call = channel.subscribe.mock.calls.find(
-        (args: unknown[]) => typeof args[0] === 'function'
-      );
-      if (!call) throw new Error('user channel handler was never registered');
-      return { handler: call[0], refetchSpy };
+      return { handler: handlerRegisteredAfter(channel, before), refetchSpy };
     };
 
     it('routes a memory suggestion and drops a malformed one', async () => {
@@ -489,19 +505,20 @@ describe('useRealtime', () => {
 
       expect(Sentry.addBreadcrumb).toHaveBeenCalledTimes(1);
       const breadcrumb = Sentry.addBreadcrumb.mock.calls[0][0];
-      expect(breadcrumb).toEqual(
-        expect.objectContaining({
-          category: 'realtime-validation',
-          level: 'warning',
-          data: expect.objectContaining({
-            event: 'empathy.context_shared',
-            // A KNOWN event name that fails its per-event schema; the
-            // invalid-envelope reason is reserved for unknown event names.
-            reason: 'invalid-payload',
-            dropped: true,
-          }),
-        })
-      );
+      // Exact equality, not objectContaining: the point is that ONLY these
+      // fields ship, so a new field must fail this test rather than slip past.
+      expect(breadcrumb).toEqual({
+        category: 'realtime-validation',
+        message: 'Dropped malformed session event',
+        level: 'warning',
+        data: {
+          event: 'empathy.context_shared',
+          // A KNOWN event name that fails its per-event schema; the
+          // invalid-envelope reason is reserved for unknown event names.
+          reason: 'invalid-payload',
+          dropped: true,
+        },
+      });
 
       // The privacy assertion: nothing from the payload may appear anywhere in
       // the breadcrumb, and no session/user identifiers either.
@@ -509,6 +526,70 @@ describe('useRealtime', () => {
       expect(serialized).not.toContain('PRIVATE-SHARED-CONTEXT');
       expect(serialized).not.toContain('user-456');
       expect(serialized).not.toContain('session-123');
+    });
+
+    it('never reports an attacker-controlled event name', async () => {
+      // Session members hold publish rights on the session channel
+      // (backend/src/controllers/auth.ts:240), so message.name is hostile input.
+      // An unknown name must collapse to 'unknown' rather than reach Sentry,
+      // because beforeBreadcrumb strips PII *keys*, not arbitrary *values*.
+      const Sentry = jest.requireMock('@sentry/react-native');
+      const handler = await captureHandler({ sessionId: 'session-123' });
+      const malicious = 'I never felt heard when you SECRET-CONFESSION';
+
+      act(() => {
+        handler({ name: malicious, data: null });
+      });
+
+      expect(Sentry.addBreadcrumb).toHaveBeenCalledTimes(1);
+      const breadcrumb = Sentry.addBreadcrumb.mock.calls[0][0];
+      expect(breadcrumb.data.event).toBe('unknown');
+      expect(JSON.stringify(breadcrumb)).not.toContain('SECRET-CONFESSION');
+    });
+
+    it('keeps delivering events when Sentry itself throws', async () => {
+      // Reporting runs inside the Ably callback. If addBreadcrumb throws and the
+      // exception escapes, the user-channel case would skip the refetch that a
+      // malformed-but-delivered event still owes.
+      const Sentry = jest.requireMock('@sentry/react-native');
+      Sentry.addBreadcrumb.mockImplementation(() => {
+        throw new Error('Sentry exploded');
+      });
+
+      const sessionHandler = await captureHandler({ sessionId: 'session-123' });
+      expect(() => {
+        act(() => {
+          sessionHandler({ name: 'partner.activity', data: null });
+        });
+      }).not.toThrow();
+
+      const { handler: userHandler, refetchSpy } = await captureUserChannelHandler({});
+      expect(() => {
+        act(() => {
+          userHandler({ name: 'session.updated', data: { notASessionId: true } });
+        });
+      }).not.toThrow();
+
+      // The refetch must still have happened despite the reporting failure.
+      expect(refetchSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('reports a dropped memory.suggested from the user channel', async () => {
+      const Sentry = jest.requireMock('@sentry/react-native');
+      const { handler } = await captureUserChannelHandler({
+        onMemorySuggestion: jest.fn(),
+      });
+
+      act(() => {
+        handler({ name: 'memory.suggested', data: { suggestion: { id: 'mem-2' } } });
+      });
+
+      expect(Sentry.addBreadcrumb).toHaveBeenCalledTimes(1);
+      expect(Sentry.addBreadcrumb.mock.calls[0][0].data).toEqual({
+        event: 'memory.suggested',
+        reason: 'invalid-payload',
+        dropped: true,
+      });
     });
 
     it('does not report a well-formed event to Sentry', async () => {

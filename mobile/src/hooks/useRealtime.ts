@@ -26,6 +26,7 @@ import {
   parseSessionEvent,
   parseUserEventData,
   isKnownUserEventName,
+  isKnownSessionEventName,
 } from '@meet-without-fear/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { sessionKeys } from './queryKeys';
@@ -130,6 +131,27 @@ function getAddBreadcrumb(): ((breadcrumb: SentryBreadcrumb) => void) | null {
 }
 
 /**
+ * Reduce a wire event name to something safe to report.
+ *
+ * `message.name` is ATTACKER-CONTROLLED. Session members are granted
+ * `['subscribe', 'publish']` on `meetwithoutfear:session:{id}`
+ * (`backend/src/controllers/auth.ts:240`), so a malicious or compromised partner
+ * client can publish an event whose *name* is arbitrary text — including the
+ * user's private content. The app's `beforeBreadcrumb` hook
+ * (`mobile/app/_layout.tsx:57`) strips known PII *keys*, not arbitrary *values*,
+ * so an unsanitized name would sail straight through into Sentry.
+ *
+ * Names in the contract's registry are safe compile-time constants; anything
+ * else is collapsed to 'unknown'. Diagnosing contract drift only ever needs the
+ * known names, so nothing of value is lost.
+ */
+function safeEventName(name: string | undefined, channel: 'session' | 'user'): string {
+  if (!name) return 'unknown';
+  const isKnown = channel === 'session' ? isKnownSessionEventName(name) : isKnownUserEventName(name);
+  return isKnown ? name : 'unknown';
+}
+
+/**
  * Report a realtime payload that failed contract validation.
  *
  * Nothing should ever reach here: the backend typechecks its publish call sites
@@ -137,13 +159,18 @@ function getAddBreadcrumb(): ((breadcrumb: SentryBreadcrumb) => void) | null {
  * two have drifted. That makes it worth alarming on rather than leaving in a dev
  * console nobody reads in production.
  *
- * PRIVACY: the breadcrumb carries the event NAME and the failure REASON only.
- * Never the payload — realtime payloads carry empathy statements, shared context
- * and need descriptions, and several are addressed to one partner. Session and
- * user IDs are omitted too; the event name plus reason is enough to identify a
- * drifted contract, and anything more would put private content in crash
- * reports. `dropped` distinguishes a real drop from a payload we delivered
+ * PRIVACY: the breadcrumb carries a SANITIZED event name and the failure reason
+ * only. Never the payload — realtime payloads carry empathy statements, shared
+ * context and need descriptions, and several are addressed to one partner.
+ * Session and user IDs are omitted too; the event name plus reason is enough to
+ * identify a drifted contract, and anything more would put private content in
+ * crash reports. `dropped` distinguishes a real drop from a payload we delivered
  * anyway because its handler never reads it.
+ *
+ * NEVER THROWS. This runs inside the Ably subscribe callback, where an escaping
+ * exception would abort event processing — and on the user channel would skip
+ * the refetch that a malformed-but-delivered event still owes. Reporting must
+ * never be able to break delivery, so every failure path here is swallowed.
  *
  * Safe on web: `shims/sentry-web.ts` makes addBreadcrumb a no-op.
  */
@@ -154,16 +181,20 @@ function reportRealtimeValidationFailure(params: {
   dropped: boolean;
 }): void {
   const { channel, eventName, reason, dropped } = params;
-  const addBreadcrumb = getAddBreadcrumb();
-  if (!addBreadcrumb) return;
-  addBreadcrumb({
-    category: 'realtime-validation',
-    message: dropped
-      ? `Dropped malformed ${channel} event`
-      : `Malformed ${channel} event delivered (payload not read by handler)`,
-    level: 'warning',
-    data: { event: eventName ?? 'unknown', reason, dropped },
-  });
+  try {
+    const addBreadcrumb = getAddBreadcrumb();
+    if (typeof addBreadcrumb !== 'function') return;
+    addBreadcrumb({
+      category: 'realtime-validation',
+      message: dropped
+        ? `Dropped malformed ${channel} event`
+        : `Malformed ${channel} event delivered (payload not read by handler)`,
+      level: 'warning',
+      data: { event: safeEventName(eventName, channel), reason, dropped },
+    });
+  } catch {
+    // Reporting is best-effort and must never interrupt realtime delivery.
+  }
 }
 
 // ============================================================================
@@ -309,9 +340,12 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
       // a newer backend can ship an event this client does not know about yet.
       const parsed = parseSessionEvent(message.name ?? '', message.data);
       if (parsed.kind === 'invalid') {
+        // Raw name only in dev, where Sentry is disabled (`enabled: !__DEV__`).
+        // In production Sentry's console integration turns this into a
+        // breadcrumb too, so it gets the same sanitizing as the explicit one.
         console.warn(
           '[Realtime] Dropping malformed event payload:',
-          message.name,
+          __DEV__ ? message.name : safeEventName(message.name, 'session'),
           parsed.reason
         );
         reportRealtimeValidationFailure({
@@ -931,7 +965,7 @@ export function useUserSessionUpdates(
             }
             console.warn(
               '[UserSessionUpdates] Malformed payload; refetching anyway:',
-              message.name
+              __DEV__ ? message.name : safeEventName(message.name, 'user')
             );
             reportRealtimeValidationFailure({
               channel: 'user',
