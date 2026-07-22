@@ -100,7 +100,7 @@ describe('session realtime contract', () => {
     it('rejects only structurally impossible payloads', () => {
       for (const { label, payload } of invalidSessionEventPayloads) {
         const result = parseSessionEvent('partner.activity', payload);
-        expect({ label, ok: result.ok }).toEqual({ label, ok: false });
+        expect({ label, kind: result.kind }).toEqual({ label, kind: 'invalid' });
       }
     });
 
@@ -110,22 +110,38 @@ describe('session realtime contract', () => {
         timestamp: 1,
         anything: 'goes',
       });
-      expect(result.ok).toBe(true);
-      expect(result.ok && 'unknownEvent' in result && result.unknownEvent).toBe(true);
-      expect(result.ok && result.data.anything).toBe('goes');
+      expect(result.kind).toBe('unknown-event');
+      expect(result.kind === 'unknown-event' && result.data.anything).toBe('goes');
     });
 
     it('delivers the mobile-only legacy event names rather than dropping them', () => {
       for (const name of MOBILE_ONLY_EVENT_NAMES) {
         expect(isKnownSessionEventName(name)).toBe(false);
         const result = parseSessionEvent(name, { sessionId: 'sess_1', timestamp: 1 });
-        expect({ name, ok: result.ok }).toEqual({ name, ok: true });
+        expect({ name, kind: result.kind }).toEqual({ name, kind: 'unknown-event' });
       }
     });
 
     it('drops an unknown event whose payload is not a valid envelope', () => {
-      expect(parseSessionEvent('some.future.event', null).ok).toBe(false);
-      expect(parseSessionEvent('some.future.event', { timestamp: 1 }).ok).toBe(false);
+      expect(parseSessionEvent('some.future.event', null).kind).toBe('invalid');
+      expect(parseSessionEvent('some.future.event', { timestamp: 1 }).kind).toBe('invalid');
+    });
+
+    it('narrows the payload type when switching on a known event name', () => {
+      const parsed = parseSessionEvent('typing.start', {
+        sessionId: 'sess_1',
+        timestamp: 1,
+        userId: 'user_alpha',
+        isTyping: true,
+      });
+      // The `known` case is distributed over SessionEventType, so this compiles
+      // without a cast — the regression this test guards is that narrowing.
+      if (parsed.kind === 'known' && parsed.event === 'typing.start') {
+        expect(parsed.data.isTyping).toBe(true);
+        expect(parsed.data.userId).toBe('user_alpha');
+      } else {
+        throw new Error('expected a known typing.start event');
+      }
     });
 
     it('returns typed data for a known event', () => {

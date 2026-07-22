@@ -210,6 +210,206 @@ describe('useRealtime', () => {
       expect(result.current.partnerStage).toBeUndefined();
     });
   });
+
+  /**
+   * The validated boundary: every incoming session-channel payload is parsed
+   * against the shared realtime contract before any handler sees it.
+   *
+   * These drive the real subscribe handler, so they are the regression guard for
+   * "validation newly drops an event that used to flow" — the one failure mode
+   * this contract must not introduce.
+   */
+  describe('event validation boundary', () => {
+    const currentUserId = 'user-123';
+    const partnerId = 'user-456';
+
+    /** Renders the hook and returns the handler Ably was subscribed with. */
+    const captureHandler = async (
+      config: Parameters<typeof useRealtime>[0]
+    ): Promise<(message: { name: string; data: unknown }) => void> => {
+      const { getAblyClientSync } = jest.requireMock('../../lib/ably');
+      const channel = getAblyClientSync().channels.get();
+
+      renderHook(() => useRealtime(config));
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const call = channel.subscribe.mock.calls.find(
+        (args: unknown[]) => typeof args[0] === 'function'
+      );
+      if (!call) throw new Error('subscribe handler was never registered');
+      return call[0];
+    };
+
+    const envelope = (extra: Record<string, unknown> = {}) => ({
+      sessionId: 'session-123',
+      timestamp: 1750000000000,
+      ...extra,
+    });
+
+    it('delivers a well-formed known event', async () => {
+      const onSessionEvent = jest.fn();
+      const handler = await captureHandler({
+        sessionId: 'session-123',
+        onSessionEvent,
+      });
+
+      act(() => {
+        handler({
+          name: 'partner.needs_shared',
+          data: envelope({ stage: 3, sharedBy: partnerId, needsRevealReady: true }),
+        });
+      });
+
+      expect(onSessionEvent).toHaveBeenCalledWith(
+        'partner.needs_shared',
+        expect.objectContaining({ sharedBy: partnerId, needsRevealReady: true })
+      );
+    });
+
+    it('delivers an event name the contract does not know, rather than dropping it', async () => {
+      const onSessionEvent = jest.fn();
+      const handler = await captureHandler({
+        sessionId: 'session-123',
+        onSessionEvent,
+      });
+
+      act(() => {
+        handler({
+          name: 'some.future.event',
+          data: envelope({ somethingNew: 'value' }),
+        });
+      });
+
+      expect(onSessionEvent).toHaveBeenCalledWith(
+        'some.future.event',
+        expect.objectContaining({ somethingNew: 'value' })
+      );
+    });
+
+    it('preserves fields the contract does not declare', async () => {
+      const onSessionEvent = jest.fn();
+      const handler = await captureHandler({
+        sessionId: 'session-123',
+        onSessionEvent,
+      });
+
+      act(() => {
+        handler({
+          name: 'partner.activity',
+          data: envelope({ activeAt: '2026-05-30T12:00:00.000Z', addedLater: { a: 1 } }),
+        });
+      });
+
+      expect(onSessionEvent).toHaveBeenCalledWith(
+        'partner.activity',
+        expect.objectContaining({ addedLater: { a: 1 } })
+      );
+    });
+
+    it('drops a payload that is not a usable envelope', async () => {
+      const onSessionEvent = jest.fn();
+      const handler = await captureHandler({
+        sessionId: 'session-123',
+        onSessionEvent,
+      });
+
+      act(() => {
+        handler({ name: 'partner.activity', data: null });
+        handler({ name: 'partner.activity', data: 'not-an-object' });
+        handler({ name: 'partner.activity', data: { timestamp: 1 } });
+      });
+
+      expect(onSessionEvent).not.toHaveBeenCalled();
+    });
+
+    it('still drops events addressed to the other partner', async () => {
+      const onSessionEvent = jest.fn();
+      const handler = await captureHandler({
+        sessionId: 'session-123',
+        onSessionEvent,
+      });
+
+      act(() => {
+        handler({
+          name: 'empathy.refining',
+          data: envelope({ forUserId: partnerId, hasNewContext: true }),
+        });
+      });
+
+      expect(onSessionEvent).not.toHaveBeenCalled();
+    });
+
+    it('still drops our own echoed events', async () => {
+      const onSessionEvent = jest.fn();
+      const handler = await captureHandler({
+        sessionId: 'session-123',
+        onSessionEvent,
+      });
+
+      act(() => {
+        handler({
+          name: 'partner.activity',
+          data: envelope({ excludeUserId: currentUserId, activeAt: 'now' }),
+        });
+      });
+
+      expect(onSessionEvent).not.toHaveBeenCalled();
+    });
+
+    it('routes an AI response addressed to us and withholds one addressed to the partner', async () => {
+      const onAIResponse = jest.fn();
+      const handler = await captureHandler({
+        sessionId: 'session-123',
+        onAIResponse,
+      });
+
+      const aiMessage = {
+        id: 'msg-1',
+        sessionId: 'session-123',
+        senderId: null,
+        role: 'AI',
+        content: 'hello',
+        stage: 1,
+        timestamp: '2026-05-30T12:00:00.000Z',
+      };
+
+      act(() => {
+        handler({
+          name: 'message.ai_response',
+          data: envelope({ forUserId: currentUserId, message: aiMessage }),
+        });
+        handler({
+          name: 'message.ai_response',
+          data: envelope({ forUserId: partnerId, message: aiMessage }),
+        });
+      });
+
+      expect(onAIResponse).toHaveBeenCalledTimes(1);
+      expect(onAIResponse).toHaveBeenCalledWith(
+        expect.objectContaining({ forUserId: currentUserId })
+      );
+    });
+
+    it('reports stage progress from a validated payload', async () => {
+      const onStageProgress = jest.fn();
+      const handler = await captureHandler({
+        sessionId: 'session-123',
+        onStageProgress,
+      });
+
+      act(() => {
+        handler({
+          name: 'stage.progress',
+          data: envelope({ userId: partnerId, stage: 3, status: 'in_progress' }),
+        });
+      });
+
+      expect(onStageProgress).toHaveBeenCalledWith(partnerId, 3, 'in_progress');
+    });
+  });
 });
 
 describe('usePartnerTyping', () => {

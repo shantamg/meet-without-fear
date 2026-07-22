@@ -23,6 +23,9 @@ import {
   UserEventData,
   MessageAIResponsePayload,
   MessageErrorPayload,
+  parseSessionEvent,
+  parseUserEventData,
+  isKnownUserEventName,
 } from '@meet-without-fear/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { sessionKeys } from './queryKeys';
@@ -228,8 +231,22 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
       const currentUserId = userIdRef.current;
       if (!currentUserId) return;
 
-      const eventName = message.name as SessionEventType;
-      const eventData = message.data as SessionEventData;
+      // Validate at the boundary against the shared realtime contract, so no
+      // unchecked payload reaches a handler. An unrecognised event NAME is not a
+      // failure — it falls back to envelope validation and is still delivered, so
+      // a newer backend can ship an event this client does not know about yet.
+      const parsed = parseSessionEvent(message.name ?? '', message.data);
+      if (parsed.kind === 'invalid') {
+        console.warn(
+          '[Realtime] Dropping malformed event payload:',
+          message.name,
+          parsed.reason
+        );
+        return;
+      }
+
+      const eventName = parsed.event as SessionEventType;
+      const eventData = parsed.data;
 
       // Skip events from ourselves
       if (eventData.excludeUserId === currentUserId) {
@@ -243,41 +260,47 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
         return;
       }
 
-      // Handle specific events
-      switch (eventName) {
+      if (parsed.kind === 'unknown-event') {
+        callbacksRef.current.onSessionEvent?.(eventName, eventData as SessionEventData);
+        return;
+      }
+
+      // Handle specific events. `parsed.data` is narrowed to the event's payload
+      // by the switch — the casts these branches used to need are gone.
+      switch (parsed.event) {
         case 'typing.start':
           setPartnerTyping(true);
-          callbacksRef.current.onTypingChange?.(eventData.userId || '', true);
+          callbacksRef.current.onTypingChange?.(parsed.data.userId || '', true);
           break;
 
         case 'typing.stop':
           setPartnerTyping(false);
-          callbacksRef.current.onTypingChange?.(eventData.userId || '', false);
+          callbacksRef.current.onTypingChange?.(parsed.data.userId || '', false);
           break;
 
         case 'presence.online':
           setPartnerOnline(true);
-          callbacksRef.current.onPresenceChange?.(eventData.userId || '', PresenceStatus.ONLINE);
+          callbacksRef.current.onPresenceChange?.(parsed.data.userId || '', PresenceStatus.ONLINE);
           break;
 
         case 'presence.offline':
           setPartnerOnline(false);
           setPartnerTyping(false);
-          callbacksRef.current.onPresenceChange?.(eventData.userId || '', PresenceStatus.OFFLINE);
+          callbacksRef.current.onPresenceChange?.(parsed.data.userId || '', PresenceStatus.OFFLINE);
           break;
 
         case 'presence.away':
-          callbacksRef.current.onPresenceChange?.(eventData.userId || '', PresenceStatus.AWAY);
+          callbacksRef.current.onPresenceChange?.(parsed.data.userId || '', PresenceStatus.AWAY);
           break;
 
         case 'stage.progress':
         case 'stage.waiting':
-          if (eventData.stage !== undefined) {
-            setPartnerStage(eventData.stage);
+          if (parsed.data.stage !== undefined) {
+            setPartnerStage(parsed.data.stage);
             callbacksRef.current.onStageProgress?.(
-              eventData.userId || '',
-              eventData.stage,
-              (eventData as Record<string, unknown>).status as string || 'unknown'
+              parsed.data.userId || '',
+              parsed.data.stage,
+              parsed.data.status || 'unknown'
             );
           }
           break;
@@ -285,29 +308,29 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
         // Fire-and-forget message events
         case 'message.ai_response':
           if (callbacksRef.current.onAIResponse) {
-            const aiPayload = eventData as unknown as MessageAIResponsePayload;
             // Only handle if this message is for the current user
-            if (aiPayload.forUserId === currentUserId) {
-              console.log('[Realtime] AI response received:', aiPayload.message?.id);
-              callbacksRef.current.onAIResponse(aiPayload);
+            if (parsed.data.forUserId === currentUserId) {
+              console.log('[Realtime] AI response received:', parsed.data.message?.id);
+              callbacksRef.current.onAIResponse(
+                parsed.data as unknown as MessageAIResponsePayload
+              );
             }
           }
           break;
 
         case 'message.error':
           if (callbacksRef.current.onAIError) {
-            const errorPayload = eventData as unknown as MessageErrorPayload;
             // Only handle if this error is for the current user
-            if (errorPayload.forUserId === currentUserId) {
-              console.log('[Realtime] AI error received:', errorPayload.error);
-              callbacksRef.current.onAIError(errorPayload);
+            if (parsed.data.forUserId === currentUserId) {
+              console.log('[Realtime] AI error received:', parsed.data.error);
+              callbacksRef.current.onAIError(parsed.data as unknown as MessageErrorPayload);
             }
           }
           break;
 
         default:
           // Generic session event
-          callbacksRef.current.onSessionEvent?.(eventName, eventData);
+          callbacksRef.current.onSessionEvent?.(eventName, eventData as SessionEventData);
           break;
       }
     },
@@ -804,8 +827,17 @@ export function useUserSessionUpdates(
         await channel.subscribe((message: Ably.Message) => {
           if (isCleanedUp || !isMountedRef.current) return;
           const eventName = message.name as UserEventType;
-          const eventData = message.data as UserEventData;
-          handleEvent(eventName, eventData);
+          // Validate against the shared contract before the payload reaches a
+          // handler. Unknown event names fall through untyped as before, so a
+          // newer backend event still triggers the refetch path.
+          const validated = isKnownUserEventName(eventName)
+            ? parseUserEventData(eventName, message.data)
+            : (message.data as UserEventData | null);
+          if (!validated) {
+            console.warn('[UserSessionUpdates] Dropping malformed event payload:', message.name);
+            return;
+          }
+          handleEvent(eventName, validated as UserEventData);
         });
 
         console.log('[UserSessionUpdates] Subscription setup complete');

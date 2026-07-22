@@ -729,8 +729,17 @@ export function isKnownUserEventName(name: string): name is UserEventType {
   return Object.prototype.hasOwnProperty.call(USER_EVENT_DATA_SCHEMAS, name);
 }
 
+/**
+ * The outcome of validating one session-channel event.
+ *
+ * The `known` case is distributed over `SessionEventType`, so a consumer that
+ * switches on `parsed.event` gets `parsed.data` narrowed to that event's payload
+ * with no cast.
+ */
 export type ParsedSessionEvent =
-  | { ok: true; event: SessionEventType; data: SessionEventDataMap[SessionEventType] }
+  | ({ kind: 'known' } & {
+      [E in SessionEventType]: { event: E; data: SessionEventDataMap[E] };
+    }[SessionEventType])
   | {
       /**
        * The event name is not in `SessionEventType`, but the payload is a valid
@@ -738,18 +747,17 @@ export type ParsedSessionEvent =
        * still reaches an older client — the existing forward-compatibility
        * behaviour of the mobile handler.
        */
-      ok: true;
+      kind: 'unknown-event';
       event: string;
       data: SessionEventEnvelope & { [key: string]: unknown };
-      unknownEvent: true;
     }
-  | { ok: false; reason: 'invalid-payload' | 'invalid-envelope' };
+  | { kind: 'invalid'; reason: 'invalid-payload' | 'invalid-envelope' };
 
 /**
  * Validate one session-channel event at the consumer boundary.
  *
- * Returns the typed payload, or `{ ok: false }` when the payload cannot be
- * trusted. Consumers must treat `ok: false` as "drop the event" — never let an
+ * Returns the typed payload, or `{ kind: 'invalid' }` when the payload cannot be
+ * trusted. Consumers must treat `invalid` as "drop the event" — never let an
  * unvalidated payload through.
  *
  * Deliberately narrow about what it rejects. Because the per-event schemas are
@@ -763,18 +771,17 @@ export type ParsedSessionEvent =
 export function parseSessionEvent(eventName: string, raw: unknown): ParsedSessionEvent {
   if (!isKnownSessionEventName(eventName)) {
     const envelope = sessionEventEnvelopeSchema.safeParse(raw);
-    if (!envelope.success) return { ok: false, reason: 'invalid-envelope' };
+    if (!envelope.success) return { kind: 'invalid', reason: 'invalid-envelope' };
     return {
-      ok: true,
+      kind: 'unknown-event',
       event: eventName,
       data: envelope.data as SessionEventEnvelope & { [key: string]: unknown },
-      unknownEvent: true,
     };
   }
 
   const result = SESSION_EVENT_DATA_SCHEMAS[eventName].safeParse(raw);
-  if (!result.success) return { ok: false, reason: 'invalid-payload' };
-  return { ok: true, event: eventName, data: result.data };
+  if (!result.success) return { kind: 'invalid', reason: 'invalid-payload' };
+  return { kind: 'known', event: eventName, data: result.data } as ParsedSessionEvent;
 }
 
 /**
