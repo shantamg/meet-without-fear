@@ -231,7 +231,7 @@ describe('session realtime contract', () => {
       void wrongType;
     });
 
-    it('still enforces the payload when the event name is a union', () => {
+    it('still rejects unknown keys when the event name is a union', () => {
       // services/stream-turn-actions.ts publishes with a variable event name
       // whose type is a union of the need.* events. Enforcement must not
       // silently degrade to `any` in that case.
@@ -243,6 +243,17 @@ describe('session realtime contract', () => {
       // @ts-expect-error unknown keys are rejected for a union event name too
       const unknownKey: SessionEventPublishData<NeedEvents> = { forUserId: 'u', typoKey: 1 };
       void unknownKey;
+    });
+
+    it('documents the union limitation: a key valid for one member is accepted for all', () => {
+      // Recorded rather than asserted-against, because TypeScript cannot
+      // correlate an uncorrelated union discriminant with its payload. This
+      // compiles even though `capturedAt` is declared only on need.captured.
+      // Publishing with a LITERAL event name gets the exact check; the two live
+      // union call sites only use fields common to their possible events.
+      type NeedEvents = 'need.captured' | 'need.refined';
+      const crossMember: SessionEventPublishData<NeedEvents> = { capturedAt: 'x' };
+      expect(crossMember).toBeDefined();
     });
   });
 });

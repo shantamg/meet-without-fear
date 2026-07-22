@@ -18,8 +18,17 @@
  *    `.passthrough()`, so unknown keys are preserved rather than rejected. This is
  *    deliberate and load-bearing: this contract was introduced against a live
  *    protocol, and a schema that rejected an unexpected key would silently break a
- *    shipped flow. The only payloads this drops are structurally impossible ones
- *    (not an object, or missing/non-string `sessionId`) — see `parseSessionEventData`.
+ *    shipped flow.
+ *
+ *    `.passthrough()` tolerates unknown KEYS; it does not tolerate a DECLARED key
+ *    carrying the wrong type. A payload is therefore rejected when it is not an
+ *    object, when `sessionId` is missing or not a string, or when a declared field
+ *    holds the wrong primitive, a malformed inline message, a non-object where an
+ *    opaque DTO is expected, or an invalid `empathy.revealed.direction`. Every
+ *    field below was transcribed from a real publisher and the backend typechecks
+ *    against these same shapes, so no current publisher hits any of those — but
+ *    the rejection surface is wider than "not an object", and a future publisher
+ *    that changes a field's type will be dropped rather than coerced.
  *
  * 2. **`SessionEventPublishData<E>` — the compile-time publisher type.** Derived
  *    from the same shape WITHOUT passthrough, so an object literal at a publish
@@ -72,9 +81,10 @@ import type { AffectedNeed } from '../dto/need-edits';
  * opaque object.
  */
 function opaqueObject<T>(label: string): z.ZodType<T> {
-  return z.custom<T>((value) => typeof value === 'object' && value !== null, {
-    message: `${label} must be an object`,
-  });
+  return z.custom<T>(
+    (value) => typeof value === 'object' && value !== null && !Array.isArray(value),
+    { message: `${label} must be an object` }
+  );
 }
 
 /**
@@ -634,17 +644,37 @@ export const SESSION_EVENT_NAMES = Object.keys(
 ) as readonly SessionEventType[];
 
 /**
+ * Envelope fields a publisher may set explicitly. `sessionId` is accepted
+ * because one publisher re-passes it, but `publishSessionEvent` stamps the real
+ * one last so a caller can never override or blank the channel's session.
+ */
+type SessionEventEnvelopeOverrides = {
+  sessionId?: string;
+  timestamp?: number | string;
+  excludeUserId?: string;
+};
+
+/**
  * The compile-time payload type for publishers.
  *
  * Derived from the shape WITHOUT passthrough, so an object literal passed to
  * `publishSessionEvent` / `notifyPartner` gets excess-property checking: a
- * misspelled or unknown key is a compile error. Envelope fields are permitted
- * because a couple of publishers set them explicitly.
+ * misspelled or unknown key is a compile error.
+ *
+ * Distributive over `E`, so a union event name yields a union of payloads.
+ *
+ * KNOWN LIMITATION: when `E` is a union — as at the `need.*` publish sites in
+ * `services/stream-turn-actions.ts`, which pass a variable event name —
+ * TypeScript's excess-property check admits any key belonging to ANY member of
+ * the union. So `{ capturedAt }` compiles for `'need.captured' | 'need.refined'`
+ * even though only `need.captured` declares it. Unknown keys are still rejected;
+ * what is lost is the event-to-payload correlation, which TypeScript cannot
+ * express for an uncorrelated union discriminant. Publishing with a literal
+ * event name gets the exact check.
  */
-export type SessionEventPublishData<E extends SessionEventType> = z.input<
-  z.ZodObject<SessionEventShapes[E]>
-> &
-  Partial<SessionEventEnvelope>;
+export type SessionEventPublishData<E extends SessionEventType> = E extends SessionEventType
+  ? z.input<z.ZodObject<SessionEventShapes[E]>> & SessionEventEnvelopeOverrides
+  : never;
 
 /** A full session event as a discriminated union on the event name. */
 export type SessionRealtimeEvent = {
@@ -760,11 +790,13 @@ export type ParsedSessionEvent =
  * trusted. Consumers must treat `invalid` as "drop the event" — never let an
  * unvalidated payload through.
  *
- * Deliberately narrow about what it rejects. Because the per-event schemas are
- * `.passthrough()` with near-universally optional fields, the only payloads that
- * fail are ones that are structurally impossible to handle: a non-object, a
- * missing/non-string `sessionId`, or a known field carrying the wrong primitive
- * type. An unrecognised event NAME is not a failure — it falls back to envelope
+ * Deliberately narrow about what it rejects: the per-event schemas are
+ * `.passthrough()` with near-universally optional fields, so a payload fails only
+ * when it is not an object, when `sessionId` is missing or not a string, or when
+ * a DECLARED field carries the wrong type (see the module docblock for the full
+ * rejection surface). No current publisher produces any of those.
+ *
+ * An unrecognised event NAME is not a failure — it falls back to envelope
  * validation and is delivered, matching how the mobile handler already treats
  * event names as open-ended.
  */

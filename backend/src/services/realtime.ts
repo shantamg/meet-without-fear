@@ -206,13 +206,18 @@ export async function publishSessionEvent<E extends SessionEventType>(
   const ably = getAbly();
 
   // Typed as the contract envelope rather than SessionEventData: caller data is
-  // spread last and may legitimately override `timestamp` with an ISO string
+  // spread over `timestamp` and may legitimately override it with an ISO string
   // (controllers/sessions.ts does exactly that for invitation.confirmed).
+  //
+  // sessionId is stamped AFTER the spread. It has to match the channel we are
+  // publishing to, so a caller must not be able to override it — or blank it by
+  // passing `sessionId: undefined`, which would produce an event the consumer
+  // boundary drops.
   const eventData: SessionEventEnvelope & Record<string, unknown> = {
-    sessionId,
     timestamp: Date.now(),
     excludeUserId,
     ...data,
+    sessionId,
   };
 
   try {
@@ -753,7 +758,10 @@ export async function publishMessageAIResponse(
 ): Promise<void> {
   const ably = getAbly();
 
-  const payload: MessageAIResponsePayload = {
+  // Typed against BOTH the DTO and the contract, so the two cannot drift apart
+  // without a compile error.
+  const payload: MessageAIResponsePayload &
+    SessionEventPublishData<'message.ai_response'> = {
     sessionId,
     timestamp: Date.now(),
     forUserId,
@@ -796,7 +804,7 @@ export async function publishMessageError(
 ): Promise<void> {
   const ably = getAbly();
 
-  const payload: MessageErrorPayload = {
+  const payload: MessageErrorPayload & SessionEventPublishData<'message.error'> = {
     sessionId,
     timestamp: Date.now(),
     forUserId,
@@ -875,7 +883,7 @@ export async function publishContextUpdated(
 ): Promise<void> {
   const ably = getAbly();
 
-  const payload: ContextUpdatedPayload = {
+  const payload: ContextUpdatedPayload & SessionEventPublishData<'context.updated'> = {
     sessionId,
     timestamp: Date.now(),
     userId,
