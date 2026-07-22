@@ -12,7 +12,6 @@ import { Prisma } from '@prisma/client';
 import { logger } from '../lib/logger';
 import { prisma } from '../lib/prisma';
 import { getSonnetResponse, BrainActivityCallType } from '../lib/bedrock';
-import { brainService } from '../services/brain-service';
 import { buildInitialMessagePrompt, buildStagePromptString } from '../services/stage-prompts';
 import { parseMicroTagResponse } from '../utils/micro-tag-parser';
 import { type SessionStateToolInput } from '../services/stage-tools';
@@ -33,7 +32,7 @@ import {
   getMessagesQuerySchema,
   type StreamEvent,
 } from '@meet-without-fear/shared';
-import { notifyPartner, publishSessionEvent, publishMessageError } from '../services/realtime';
+import { notifyPartner, publishSessionEvent } from '../services/realtime';
 import { successResponse, errorResponse } from '../utils/response';
 import { getPartnerUserId, isSessionCreator } from '../utils/session';
 import { embedSessionContent } from '../services/embedding';
