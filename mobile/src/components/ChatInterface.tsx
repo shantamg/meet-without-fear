@@ -27,6 +27,13 @@ import {
   isIndicator,
   isValidationCard,
 } from '../lib/chat/render/types';
+import type {
+  ChatCustomCardItem,
+  ChatIndicatorItem,
+  ChatListItem,
+  ChatMessage,
+  ChatValidationCardItem,
+} from '../lib/chat/render/types';
 import { createStyles } from '../theme/styled';
 import { designFonts, useAppAppearance } from '../theme';
 import { useSpeech, useAutoSpeech } from '../hooks/useSpeech';
@@ -48,6 +55,10 @@ import {
   deriveTypingIndicatorState,
   TYPING_INDICATOR_DELAY_MS,
 } from '../lib/chat/render/typingIndicator';
+import {
+  createStickToBottomController,
+  type StickToBottomController,
+} from '../lib/chat/render/stickToBottom';
 
 // ============================================================================
 // Types
@@ -64,14 +75,6 @@ export type {
   ChatMessage,
   ChatValidationCardItem,
   CustomEmptyStateItem,
-} from '../lib/chat/render/types';
-
-import type {
-  ChatCustomCardItem,
-  ChatIndicatorItem,
-  ChatListItem,
-  ChatMessage,
-  ChatValidationCardItem,
 } from '../lib/chat/render/types';
 
 const AUXILIARY_CONTROLS_LAYOUT_ANIMATION_MS = 110;
@@ -232,16 +235,12 @@ export function ChatInterface({
   const flatListRef = useRef<FlatList<ChatListItem>>(null);
   const flatListContainerRef = useRef<View>(null);
   const composerContainerRef = useRef<View>(null);
-  const scrollMetricsRef = useRef({
-    offset: 0,
-    contentHeight: 0,
-    layoutHeight: 0,
-  });
-  const isNearBottomRef = useRef(true);
-  const shouldStickToBottomRef = useRef(true);
-  const initialBottomScrollCompleteRef = useRef(false);
+  const stickToBottomRef = useRef<StickToBottomController | null>(null);
+  if (stickToBottomRef.current === null) {
+    stickToBottomRef.current = createStickToBottomController();
+  }
+  const stickToBottom = stickToBottomRef.current;
   const hasReportedInitialRenderReadyRef = useRef(false);
-  const userHasDraggedTranscriptRef = useRef(false);
   const scrollRetryTimeoutsRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const scrollRetryAnimationFrameRef = useRef<number | null>(null);
   const localAnimationScopeRef = useRef<string | null>(null);
@@ -264,7 +263,7 @@ export function ChatInterface({
 
   const reportInitialRenderReady = useCallback(() => {
     if (hasReportedInitialRenderReadyRef.current) return;
-    if (scrollMetricsRef.current.layoutHeight <= 0) return;
+    if (stickToBottom.getMetrics().layoutHeight <= 0) return;
 
     hasReportedInitialRenderReadyRef.current = true;
     requestAnimationFrame(() => {
@@ -272,7 +271,7 @@ export function ChatInterface({
         onInitialRenderReady?.();
       });
     });
-  }, [onInitialRenderReady]);
+  }, [onInitialRenderReady, stickToBottom]);
 
   const scrollToBottom = useCallback((animated: boolean) => {
     scrollRetryTimeoutsRef.current.forEach(clearTimeout);
@@ -282,13 +281,12 @@ export function ChatInterface({
     }
 
     const run = () => {
-      const { contentHeight, layoutHeight } = scrollMetricsRef.current;
-      const maxOffset = Math.max(0, contentHeight - layoutHeight);
+      const target = stickToBottom.resolveScrollTarget();
 
-      if (contentHeight > 0 && layoutHeight > 0) {
-        flatListRef.current?.scrollToOffset({ offset: maxOffset, animated });
+      if (target.kind === 'offset') {
+        flatListRef.current?.scrollToOffset({ offset: target.offset, animated });
         if (!animated) {
-          initialBottomScrollCompleteRef.current = true;
+          stickToBottom.markInitialBottomScrollComplete();
           reportInitialRenderReady();
         }
         return;
@@ -305,13 +303,19 @@ export function ChatInterface({
       setTimeout(run, 500),
       setTimeout(run, 800),
     ];
-  }, [reportInitialRenderReady]);
+  }, [reportInitialRenderReady, stickToBottom]);
+
+  /** Follow the transcript only if the reader has not scrolled away from it. */
+  const scrollToBottomIfAnchored = useCallback((animated: boolean) => {
+    if (!stickToBottom.isAnchored()) return;
+    stickToBottom.anchor();
+    scrollToBottom(animated);
+  }, [scrollToBottom, stickToBottom]);
 
   useEffect(() => {
-    initialBottomScrollCompleteRef.current = false;
+    stickToBottom.resetForSession();
     hasReportedInitialRenderReadyRef.current = false;
-    userHasDraggedTranscriptRef.current = false;
-  }, [sessionId]);
+  }, [sessionId, stickToBottom]);
 
   useEffect(() => {
     return () => {
@@ -341,7 +345,9 @@ export function ChatInterface({
       setAuxiliaryControlsVisible(true);
       setIsKeyboardVisible(true);
       updateKeyboardLift(event);
-      if (isNearBottomRef.current || shouldStickToBottomRef.current) {
+      // Unlike the other follow sites this one does not assert the anchor: the
+      // keyboard opening should not re-attach a reader who had scrolled away.
+      if (stickToBottom.isAnchored()) {
         scrollToBottom(false);
       }
     });
@@ -362,7 +368,7 @@ export function ChatInterface({
       shownSub.remove();
       hiddenSub.remove();
     };
-  }, [safeAreaInsets.bottom, scrollToBottom]);
+  }, [safeAreaInsets.bottom, scrollToBottom, stickToBottom]);
 
   // ---------------------------------------------------------------------------
   // Cache-First Architecture: Derive "waiting for AI" from last message role
@@ -395,11 +401,10 @@ export function ChatInterface({
   }, [showTypingIndicator, shouldDelayTypingIndicator]);
 
   useEffect(() => {
-    if (showDelayedTypingIndicator && (isNearBottomRef.current || shouldStickToBottomRef.current)) {
-      shouldStickToBottomRef.current = true;
-      scrollToBottom(false);
+    if (showDelayedTypingIndicator) {
+      scrollToBottomIfAnchored(false);
     }
-  }, [showDelayedTypingIndicator, scrollToBottom]);
+  }, [showDelayedTypingIndicator, scrollToBottomIfAnchored]);
 
   // Track the ID of the chat item currently being animated.
   const [animatingItemId, setAnimatingItemId] = useState<string | null>(null);
@@ -433,21 +438,9 @@ export function ChatInterface({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [messages, indicators, validationCards, customCards, customEmptyState, lastSeenChatItemId, lastViewedAt]);
 
-  // Track when we're actively loading history to prevent scroll interference
-  const isLoadingHistoryRef = useRef(false);
-
-  // Snapshot of scroll state when history load started - used to restore position
-  const historyLoadSnapshotRef = useRef<{
-    contentHeight: number;
-    scrollOffset: number;
-  } | null>(null);
-
-  // SCROLL LOGIC: Track newest message TIMESTAMP to detect new messages vs history
-  const newestMessageTimestampRef = useRef<number>(0);
-
   useEffect(() => {
     // Skip scroll-to-bottom logic entirely while loading/restoring history
-    if (isLoadingHistoryRef.current) {
+    if (stickToBottom.isLoadingHistory()) {
       return;
     }
 
@@ -458,28 +451,22 @@ export function ChatInterface({
       ? new Date(newestItem.timestamp).getTime()
       : 0;
 
-    const previousTimestamp = newestMessageTimestampRef.current;
-
-    // Update ref immediately
-    newestMessageTimestampRef.current = currentTimestamp;
-
-    // If this is the very first load, jump to the bottom after layout.
-    if (previousTimestamp === 0) {
-      shouldStickToBottomRef.current = true;
-      scrollToBottom(false);
-      return;
+    // A newer newest-item means a genuinely new turn arrived, which does follow
+    // to the bottom. Streaming text into an existing turn leaves the newest
+    // timestamp alone, so it never moves a reader who scrolled away.
+    switch (stickToBottom.observeNewestItemTimestamp(currentTimestamp)) {
+      case 'initial-jump':
+        stickToBottom.anchor();
+        scrollToBottom(false);
+        break;
+      case 'follow-new-item':
+        stickToBottom.anchor();
+        scrollToBottom(true);
+        break;
+      case 'none':
+        break;
     }
-
-    // If the new message is NEWER than what we saw before, it's a new chat message
-    // SCROLL TO BOTTOM
-    if (currentTimestamp > previousTimestamp) {
-      shouldStickToBottomRef.current = true;
-      scrollToBottom(true);
-    }
-
-    // If currentTimestamp === previousTimestamp, we just loaded history
-    // DO NOT SCROLL - the newest message hasn't changed
-  }, [listItems, scrollToBottom]);
+  }, [listItems, scrollToBottom, stickToBottom]);
 
   // Snapshot boundary: captures all message IDs present on first meaningful render.
   // Messages in the snapshot render instantly. Messages not in the snapshot may animate.
@@ -504,7 +491,7 @@ export function ChatInterface({
   }
 
   // Add pagination messages to snapshot (they're history, not new)
-  if (isLoadingHistoryRef.current && messages.length > 0) {
+  if (stickToBottom.isLoadingHistory() && messages.length > 0) {
     messages.forEach((m) => {
       mountSnapshotIdsRef.current.add(m.id);
       seenAnimatedItemIdsRef.current.add(m.id);
@@ -614,11 +601,10 @@ export function ChatInterface({
     const isAnimating = animatingItemId !== null;
     onTypewriterStateChange?.(isAnimating);
 
-    if (isAnimating && (isNearBottomRef.current || shouldStickToBottomRef.current)) {
-      shouldStickToBottomRef.current = true;
-      scrollToBottom(false);
+    if (isAnimating) {
+      scrollToBottomIfAnchored(false);
     }
-  }, [animatingItemId, onTypewriterStateChange, scrollToBottom]);
+  }, [animatingItemId, onTypewriterStateChange, scrollToBottomIfAnchored]);
 
   const renderItem: ListRenderItem<ChatListItem> = useCallback(({ item, index }) => {
     const nextItem = listItems[index + 1];
@@ -740,12 +726,7 @@ export function ChatInterface({
           message={bubbleMessage}
           animationIdentity={animationIdentity}
           onAnimationStart={isNextAnimatable ? () => setAnimatingItemId(animationIdentity) : undefined}
-          onAnimationProgress={() => {
-            if (isNearBottomRef.current || shouldStickToBottomRef.current) {
-              shouldStickToBottomRef.current = true;
-              scrollToBottom(false);
-            }
-          }}
+          onAnimationProgress={() => scrollToBottomIfAnchored(false)}
           onAnimationComplete={(isNextAnimatable || isCurrentlyAnimating) ? () => {
             markItemAnimationSeen(message.id);
             setAnimatingItemId(null);
@@ -767,7 +748,7 @@ export function ChatInterface({
         {renderMessageExtra?.(message)}
       </>
     );
-  }, [listItems, shouldAnimateItem, nextAnimatableMessageId, animatingItemId, onTypewriterComplete, isSpeaking, currentId, handleSpeakerPress, customEmptyState, styles, partnerName, renderMessageExtra, onContextSharedPress, onValidateAccurate, onValidateNotQuite, markItemAnimationSeen, scrollToBottom]);
+  }, [listItems, shouldAnimateItem, nextAnimatableMessageId, animatingItemId, onTypewriterComplete, isSpeaking, currentId, handleSpeakerPress, customEmptyState, styles, partnerName, renderMessageExtra, onContextSharedPress, onValidateAccurate, onValidateNotQuite, markItemAnimationSeen, scrollToBottomIfAnchored]);
 
   const keyExtractor = useCallback((item: ChatListItem) => getAnimationIdentity(item.id), []);
 
@@ -778,17 +759,12 @@ export function ChatInterface({
     return (
       <View
         style={styles.typingIndicatorContainer}
-        onLayout={() => {
-          if (isNearBottomRef.current || shouldStickToBottomRef.current) {
-            shouldStickToBottomRef.current = true;
-            scrollToBottom(false);
-          }
-        }}
+        onLayout={() => scrollToBottomIfAnchored(false)}
       >
         {showDelayedTypingIndicator && <TypingIndicator />}
       </View>
     );
-  }, [showDelayedTypingIndicator, styles, scrollToBottom]);
+  }, [showDelayedTypingIndicator, styles, scrollToBottomIfAnchored]);
 
   // Memoize the empty state element (not a callback!) to prevent remounts
   // NOTE: styles are excluded from deps because useStyles() creates new refs each render
@@ -826,61 +802,30 @@ export function ChatInterface({
   }, [isLoadingMore, styles]);
 
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-    const distanceFromBottom = Math.max(
-      0,
-      contentSize.height - layoutMeasurement.height - contentOffset.y,
-    );
-    const isNearBottom = distanceFromBottom < 80;
-
-    scrollMetricsRef.current = {
-      offset: contentOffset.y,
-      contentHeight: contentSize.height,
-      layoutHeight: layoutMeasurement.height,
-    };
-    isNearBottomRef.current = isNearBottom;
-    shouldStickToBottomRef.current = isNearBottom;
-  }, []);
+    stickToBottom.observeScroll(event.nativeEvent);
+  }, [stickToBottom]);
 
   const handleContentSizeChange = useCallback((_width: number, height: number) => {
-    const snapshot = historyLoadSnapshotRef.current;
+    const resolution = stickToBottom.observeContentSize(height);
 
-    // Always keep scroll metrics updated
-    scrollMetricsRef.current.contentHeight = height;
-
-    // If we're not in history loading mode, keep the bottom pinned only when
-    // the user was already reading at the bottom.
-    if (!isLoadingHistoryRef.current || !snapshot) {
-      scrollMetricsRef.current.contentHeight = height;
-      if (isNearBottomRef.current || shouldStickToBottomRef.current) {
-        scrollToBottom(false);
-      }
+    if (resolution.kind === 'restore-history') {
+      // History was prepended above the viewport; move down by exactly what was
+      // added so the reader's anchor does not appear to shift.
+      flatListRef.current?.scrollToOffset({ offset: resolution.offset, animated: false });
       return;
     }
 
-    // Check if content has grown (history was prepended)
-    if (snapshot.contentHeight > 0 && height > snapshot.contentHeight) {
-      // Calculate how much content was added above the current view
-      const delta = height - snapshot.contentHeight;
-
-      // Restore scroll position: add the delta to maintain viewport anchor
-      flatListRef.current?.scrollToOffset({
-        offset: snapshot.scrollOffset + delta,
-        animated: false,
-      });
-
-      // Clear the snapshot and loading flag - restoration complete
-      historyLoadSnapshotRef.current = null;
-      isLoadingHistoryRef.current = false;
-    }
-  }, [scrollToBottom]);
-
-  const handleListLayout = useCallback((event: LayoutChangeEvent) => {
-    scrollMetricsRef.current.layoutHeight = event.nativeEvent.layout.height;
-    if (isNearBottomRef.current || shouldStickToBottomRef.current) {
+    if (resolution.kind === 'stick-to-bottom') {
       scrollToBottom(false);
     }
-  }, [scrollToBottom]);
+  }, [scrollToBottom, stickToBottom]);
+
+  const handleListLayout = useCallback((event: LayoutChangeEvent) => {
+    stickToBottom.observeLayoutHeight(event.nativeEvent.layout.height);
+    if (stickToBottom.isAnchored()) {
+      scrollToBottom(false);
+    }
+  }, [scrollToBottom, stickToBottom]);
 
   const updateMessageListBottomInset = useCallback(() => {
     if (!isKeyboardVisible) {
@@ -937,42 +882,35 @@ export function ChatInterface({
   }, [isKeyboardVisible, renderAboveInput, renderBelowInput]);
 
   const handleEndReached = useCallback(() => {
-    if (!initialBottomScrollCompleteRef.current || !userHasDraggedTranscriptRef.current) {
+    if (!stickToBottom.canLoadMoreHistory()) {
       return;
     }
 
     if (hasMore && !isLoadingMore && onLoadMore) {
-      // Set flag BEFORE calling onLoadMore to prevent any scroll effects
-      isLoadingHistoryRef.current = true;
-
-      // Capture current scroll state to restore after content loads
-      historyLoadSnapshotRef.current = {
-        contentHeight: scrollMetricsRef.current.contentHeight,
-        scrollOffset: scrollMetricsRef.current.offset,
-      };
-
+      // Snapshot scroll state BEFORE calling onLoadMore so no scroll effect can
+      // run against stale metrics.
+      stickToBottom.beginHistoryLoad();
       onLoadMore();
     }
-  }, [hasMore, isLoadingMore, onLoadMore]);
+  }, [hasMore, isLoadingMore, onLoadMore, stickToBottom]);
 
   const handleScrollBeginDrag = useCallback(() => {
-    userHasDraggedTranscriptRef.current = true;
-  }, []);
+    stickToBottom.markUserDragged();
+  }, [stickToBottom]);
 
   // Cleanup: If loading finishes but no content was added, reset state
   useEffect(() => {
-    if (!isLoadingMore && isLoadingHistoryRef.current) {
+    if (!isLoadingMore && stickToBottom.isLoadingHistory()) {
       // Give handleContentSizeChange a chance to fire first
       const timeoutId = setTimeout(() => {
-        if (isLoadingHistoryRef.current) {
-          isLoadingHistoryRef.current = false;
-          historyLoadSnapshotRef.current = null;
+        if (stickToBottom.isLoadingHistory()) {
+          stickToBottom.abortHistoryLoad();
         }
       }, 500);
 
       return () => clearTimeout(timeoutId);
     }
-  }, [isLoadingMore]);
+  }, [isLoadingMore, stickToBottom]);
 
   const stickyHeaderIndices = useMemo(() => {
     // VirtualizedList counts ListHeaderComponent as scroll child 0, so data
