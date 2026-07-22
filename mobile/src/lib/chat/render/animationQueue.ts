@@ -230,6 +230,12 @@ export interface MarkSeenContext extends AnimationQueueContext {
  * rendered in full it must never become eligible for a later typewriter pass,
  * otherwise refetches and status changes after button-only actions replay older
  * visible messages one by one.
+ *
+ * Every `shouldAnimate` call here sees the caller's bookkeeping as it was at the
+ * start of the pass; the caller records the whole returned batch afterwards. That
+ * only differs from marking each id as it is found if one row's identity could
+ * appear as another row's id or identity in the same list, which would already
+ * mean two rows sharing a FlatList key.
  */
 export function selectItemIdsToMarkSeen(
   items: ChatListItem[],
