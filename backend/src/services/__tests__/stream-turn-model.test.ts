@@ -312,7 +312,7 @@ describe('stream-turn-model', () => {
       const full = `${FIRST}${SECOND}${THIRD}`;
       expect(result.accumulatedText.length).toBeGreaterThan(0);
       expect(result.accumulatedText.length).toBeLessThan(full.length);
-      expect(full).toContain(result.accumulatedText.trim());
+      expect(full.startsWith(result.accumulatedText.trimEnd())).toBe(true);
       expect(result.accumulatedText).not.toContain('kept happening');
     });
 

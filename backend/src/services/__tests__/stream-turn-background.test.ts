@@ -59,6 +59,13 @@ describe('stream-turn-background', () => {
     (prisma.userVessel.findUnique as jest.Mock).mockResolvedValue({ notableFacts: [] });
   });
 
+  // These tests deliberately schedule work that outlives the call, including a
+  // deliberately slow job. Drain it here so a job scheduled by one test cannot
+  // resolve into the next test's mock implementations.
+  afterEach(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  });
+
   describe('scheduling is synchronous and non-blocking', () => {
     it('returns void rather than a promise the caller could await', () => {
       expect(scheduleStreamTurnBackgroundJobs(params())).toBeUndefined();

@@ -740,5 +740,48 @@ describe('sendMessageStream characterization', () => {
       expect(chunkText).not.toContain('Second part after disconnect.');
       expect(handle.events().map((e) => e.event)).not.toContain('complete');
     });
+
+    it('records nothing on the truncated row that would mark it incomplete', async () => {
+      stubDb(1);
+      let fireClose: () => void = () => undefined;
+      const req = createMockRequest({
+        user: mockUser,
+        body: { content: savedUserMessage.content },
+        onClose: (fire) => {
+          fireClose = fire;
+        },
+      });
+
+      async function* generator() {
+        yield { type: 'text', text: '<thinking>t</thinking>\n' };
+        yield { type: 'text', text: 'First visible part. This is long enough to exit the tag trap safely, well over the fifty character minimum. ' };
+        fireClose();
+        yield { type: 'text', text: 'Second part after disconnect.' };
+        yield { type: 'done' };
+      }
+      (getSonnetStreamingResponse as jest.Mock).mockReturnValue(generator());
+
+      const handle = createMockResponse();
+      await sendMessageStream(req as Request, handle.res as Response);
+
+      const aiCreate = (prisma.message.create as jest.Mock).mock.calls.find(
+        ([arg]) => arg.data.role === 'AI'
+      );
+
+      // Companion to the test above. That one pins WHICH text survives; this
+      // pins that the row carries no record of the truncation at all. Asserted
+      // as an exact key set rather than a list of guessed field names, so ANY
+      // future completeness marker (isComplete, streamComplete,
+      // completionStatus, ...) fails this test and prompts its deletion.
+      expect(Object.keys(aiCreate[0].data).sort()).toEqual([
+        'content',
+        'forUserId',
+        'refiningNeedId',
+        'role',
+        'senderId',
+        'sessionId',
+        'stage',
+      ]);
+    });
   });
 });

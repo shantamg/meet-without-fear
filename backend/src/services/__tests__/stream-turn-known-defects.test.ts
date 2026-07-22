@@ -85,55 +85,22 @@ describe('streaming turn — known pre-existing defects', () => {
   });
 
   /**
-   * DEFECT 1 — a client disconnect mid-stream truncates the AI message that
-   * gets persisted, and nothing records that it was cut short.
+   * DEFECT 1 — a client disconnect mid-stream truncates the persisted AI
+   * message — is deliberately NOT pinned here.
    *
-   * The model service stops accumulating visible text once the client is gone
-   * (the disconnect check short-circuits before accumulation), and the caller
-   * then persists whatever partial text it received as a normal, complete AI
-   * message. A later reader cannot tell a truncated turn from a short one.
+   * It is a property of the controller's orchestration, not of any service or
+   * of how a test chooses to wire them together: a hand-wired composition
+   * would stay green if the controller changed how it supplies
+   * `isClientDisconnected` / `emitVisibleChunk`. It is pinned against the real
+   * `sendMessageStream` in
+   * `src/routes/__tests__/messages-stream-characterization.test.ts` — see
+   * "stops writing SSE frames after client disconnect and persists only the
+   * pre-disconnect text" and its companion "records nothing on the truncated
+   * row that would mark it incomplete".
+   *
+   * The model-side half (post-disconnect text is dropped from the returned
+   * response, not merely unsent) is pinned in stream-turn-model.test.ts.
    */
-  it('CHARACTERIZATION (known defect): a mid-stream disconnect persists a truncated AI message with no marker', async () => {
-    // Sanitizer timing: the first delta bails out of the thinking trap and is
-    // buffered without evaluation; the second releases both; the third streams
-    // normally. So the third delta is the one lost to the disconnect.
-    const FIRST = 'I hear that you felt dismissed when the plans changed again. ';
-    const SECOND = 'That sounds lonely. ';
-    const LOST = 'It kept happening all week and nobody checked in.';
-    (getSonnetStreamingResponse as jest.Mock).mockReturnValue(
-      streamOf(t(FIRST), t(SECOND), t(LOST))
-    );
-
-    let disconnected = false;
-    const modelResult = await runStreamTurnModel(
-      modelParams({
-        emitVisibleChunk: jest.fn(() => {
-          disconnected = true;
-        }),
-        isClientDisconnected: () => disconnected,
-      })
-    );
-
-    const resolution = await resolveStreamTurn(resolutionParams(modelResult));
-    await saveAiTurnMessage({
-      requestId: 'req-1',
-      sessionId: 'session-1',
-      userId: 'user-1',
-      accumulatedText: resolution.accumulatedText,
-      effectiveStage: 1,
-      refiningNeedContext: null,
-    });
-
-    const persisted = (prisma.message.create as jest.Mock).mock.calls[0][0].data;
-
-    // The tail of the response the model actually produced never reaches the DB.
-    expect(persisted.content).not.toContain('nobody checked in');
-    expect(persisted.content).toContain('I hear that you felt dismissed');
-    // And it is stored as an ordinary, apparently-complete AI message.
-    expect(persisted.role).toBe('AI');
-    expect(persisted).not.toHaveProperty('truncated');
-    expect(persisted).not.toHaveProperty('incomplete');
-  });
 
   /**
    * DEFECT 2 — malformed boolean tool input becomes a definite `false`.
@@ -166,7 +133,10 @@ describe('streaming turn — known pre-existing defects', () => {
     expect(resolution.metadata.offerFeelHeardCheck).toBe(false);
   });
 
-  it('CHARACTERIZATION (known quirk): the same definite false is emitted on the wire metadata', async () => {
+  // Same quirk via a different malformed shape. This inspects the resolved
+  // metadata object the controller goes on to serialize; it does not itself
+  // exercise SSE emission.
+  it('CHARACTERIZATION (known quirk): a malformed object input is also backfilled to false', async () => {
     (getModelCompletionWithTools as jest.Mock).mockResolvedValue({
       text: null,
       toolInvocations: [
