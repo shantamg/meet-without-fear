@@ -156,9 +156,11 @@ describe('deriveBubbleReveal', () => {
   });
 
   it('judges a row afresh once its per-mount bookkeeping is reset', () => {
-    // When a row's animation identity changes the caller clears hasAnimated and
-    // hasStarted, and this must be evaluated against the cleared values. Reading
-    // the pre-reset values would leave a reconciled row permanently settled.
+    // The caller clears hasAnimated/hasStarted when a row's animation identity
+    // changes, so the two inputs must produce different reveals. That the
+    // component reads them *after* the reset is guarded separately, by
+    // "re-enters animation when its animation identity changes" in
+    // components/__tests__/ChatInterface.test.tsx.
     const settled = deriveBubbleReveal(revealInput({ hasAnimated: true, hasStarted: true }));
     const afterReset = deriveBubbleReveal(revealInput({ hasAnimated: false, hasStarted: false }));
 
@@ -196,13 +198,6 @@ describe('deriveUserEntranceAnimation', () => {
     ).toBe(false);
   });
 
-  it('does not depend on per-mount reveal bookkeeping', () => {
-    // This is why it can be evaluated before the identity-reset block: nothing
-    // in its inputs is cleared by that reset.
-    expect(deriveUserEntranceAnimation(entranceInput({ status: 'sending' }))).toBe(
-      deriveUserEntranceAnimation(entranceInput({ status: 'sending' }))
-    );
-  });
 });
 
 describe('getSharedFrameLabel', () => {
