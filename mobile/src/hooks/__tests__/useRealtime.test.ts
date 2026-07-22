@@ -56,6 +56,10 @@ jest.mock('../useAuth', () => ({
   }),
 }));
 
+jest.mock('@sentry/react-native', () => ({
+  addBreadcrumb: jest.fn(),
+}));
+
 // Mock AppState
 jest.mock('react-native', () => ({
   AppState: {
@@ -468,6 +472,71 @@ describe('useRealtime', () => {
       );
       expect(refetchedKeys).toHaveLength(2);
       expect(refetchedKeys.join(' ')).toContain('sessions');
+    });
+
+    it('reports a dropped session event to Sentry without leaking the payload', async () => {
+      const Sentry = jest.requireMock('@sentry/react-native');
+      const handler = await captureHandler({ sessionId: 'session-123' });
+
+      act(() => {
+        // Envelope is unusable, and the payload carries private content that
+        // must not reach a crash report.
+        handler({
+          name: 'empathy.context_shared',
+          data: { content: 'PRIVATE-SHARED-CONTEXT', forUserId: 'user-456' },
+        });
+      });
+
+      expect(Sentry.addBreadcrumb).toHaveBeenCalledTimes(1);
+      const breadcrumb = Sentry.addBreadcrumb.mock.calls[0][0];
+      expect(breadcrumb).toEqual(
+        expect.objectContaining({
+          category: 'realtime-validation',
+          level: 'warning',
+          data: expect.objectContaining({
+            event: 'empathy.context_shared',
+            // A KNOWN event name that fails its per-event schema; the
+            // invalid-envelope reason is reserved for unknown event names.
+            reason: 'invalid-payload',
+            dropped: true,
+          }),
+        })
+      );
+
+      // The privacy assertion: nothing from the payload may appear anywhere in
+      // the breadcrumb, and no session/user identifiers either.
+      const serialized = JSON.stringify(breadcrumb);
+      expect(serialized).not.toContain('PRIVATE-SHARED-CONTEXT');
+      expect(serialized).not.toContain('user-456');
+      expect(serialized).not.toContain('session-123');
+    });
+
+    it('does not report a well-formed event to Sentry', async () => {
+      const Sentry = jest.requireMock('@sentry/react-native');
+      const handler = await captureHandler({ sessionId: 'session-123' });
+
+      act(() => {
+        handler({
+          name: 'partner.activity',
+          data: envelope({ activeAt: '2026-05-30T12:00:00.000Z' }),
+        });
+      });
+
+      expect(Sentry.addBreadcrumb).not.toHaveBeenCalled();
+    });
+
+    it('distinguishes a delivered-anyway user event from a dropped one', async () => {
+      const Sentry = jest.requireMock('@sentry/react-native');
+      const { handler } = await captureUserChannelHandler({});
+
+      act(() => {
+        handler({ name: 'session.updated', data: { notASessionId: true } });
+      });
+
+      expect(Sentry.addBreadcrumb).toHaveBeenCalledTimes(1);
+      expect(Sentry.addBreadcrumb.mock.calls[0][0].data).toEqual(
+        expect.objectContaining({ event: 'session.updated', dropped: false })
+      );
     });
 
     it('reports stage progress from a validated payload', async () => {

@@ -95,6 +95,78 @@ export interface RealtimeActions {
 type AblyRealtimeChannel = Ably.RealtimeChannel;
 
 // ============================================================================
+// Validation Failure Reporting
+// ============================================================================
+
+type SentryBreadcrumb = {
+  category: string;
+  message: string;
+  level: string;
+  data: Record<string, unknown>;
+};
+
+/**
+ * Resolved lazily rather than imported at module scope.
+ *
+ * `@sentry/react-native` ships ESM and is not in Jest's `transformIgnorePatterns`,
+ * so a static import here fails to parse in every suite that transitively pulls
+ * in this hook — not just the ones testing it. Resolving on first use keeps that
+ * blast radius at zero: the require only runs when a validation actually fails,
+ * which is never in unrelated suites. Mirrors the lazy `expo-updates` load in
+ * `useOTAUpdate.ts`.
+ */
+let cachedAddBreadcrumb: ((breadcrumb: SentryBreadcrumb) => void) | null | undefined;
+
+function getAddBreadcrumb(): ((breadcrumb: SentryBreadcrumb) => void) | null {
+  if (cachedAddBreadcrumb === undefined) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      cachedAddBreadcrumb = require('@sentry/react-native').addBreadcrumb ?? null;
+    } catch {
+      cachedAddBreadcrumb = null;
+    }
+  }
+  return cachedAddBreadcrumb ?? null;
+}
+
+/**
+ * Report a realtime payload that failed contract validation.
+ *
+ * Nothing should ever reach here: the backend typechecks its publish call sites
+ * against the same shapes the consumer validates with, so a failure means the
+ * two have drifted. That makes it worth alarming on rather than leaving in a dev
+ * console nobody reads in production.
+ *
+ * PRIVACY: the breadcrumb carries the event NAME and the failure REASON only.
+ * Never the payload — realtime payloads carry empathy statements, shared context
+ * and need descriptions, and several are addressed to one partner. Session and
+ * user IDs are omitted too; the event name plus reason is enough to identify a
+ * drifted contract, and anything more would put private content in crash
+ * reports. `dropped` distinguishes a real drop from a payload we delivered
+ * anyway because its handler never reads it.
+ *
+ * Safe on web: `shims/sentry-web.ts` makes addBreadcrumb a no-op.
+ */
+function reportRealtimeValidationFailure(params: {
+  channel: 'session' | 'user';
+  eventName: string | undefined;
+  reason: string;
+  dropped: boolean;
+}): void {
+  const { channel, eventName, reason, dropped } = params;
+  const addBreadcrumb = getAddBreadcrumb();
+  if (!addBreadcrumb) return;
+  addBreadcrumb({
+    category: 'realtime-validation',
+    message: dropped
+      ? `Dropped malformed ${channel} event`
+      : `Malformed ${channel} event delivered (payload not read by handler)`,
+    level: 'warning',
+    data: { event: eventName ?? 'unknown', reason, dropped },
+  });
+}
+
+// ============================================================================
 // Connection State Mapping
 // ============================================================================
 
@@ -242,6 +314,12 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
           message.name,
           parsed.reason
         );
+        reportRealtimeValidationFailure({
+          channel: 'session',
+          eventName: message.name,
+          reason: parsed.reason,
+          dropped: true,
+        });
         return;
       }
 
@@ -843,12 +921,24 @@ export function useUserSessionUpdates(
               console.warn(
                 '[UserSessionUpdates] Dropping malformed memory.suggested payload'
               );
+              reportRealtimeValidationFailure({
+                channel: 'user',
+                eventName: message.name,
+                reason: 'invalid-payload',
+                dropped: true,
+              });
               return;
             }
             console.warn(
               '[UserSessionUpdates] Malformed payload; refetching anyway:',
               message.name
             );
+            reportRealtimeValidationFailure({
+              channel: 'user',
+              eventName: message.name,
+              reason: 'invalid-payload',
+              dropped: false,
+            });
           }
 
           handleEvent(eventName, (validated ?? {}) as UserEventData);
