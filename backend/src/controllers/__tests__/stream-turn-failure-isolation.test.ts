@@ -88,6 +88,9 @@ const dirtyMetadata = {
  */
 let timeline: string[] = [];
 
+/** Resolvers for any deliberately-held promise, drained after each test. */
+let deferredReleases: Array<() => void> = [];
+
 function mockRes() {
   const write = jest.fn((chunk: unknown) => {
     const match = /^event: (.+)$/m.exec(String(chunk));
@@ -142,6 +145,7 @@ describe('sendMessageStream — failed turns cannot advance state', () => {
     // Every mock this suite reconfigures is therefore reset explicitly here.
     jest.clearAllMocks();
     timeline = [];
+    deferredReleases = [];
     (cleanupFailedStreamTurn as jest.Mock).mockResolvedValue(undefined);
     (resolveStage3GateTurn as jest.Mock).mockResolvedValue(null);
     (applyStage3NeedActions as jest.Mock).mockImplementation(async () => {
@@ -191,6 +195,13 @@ describe('sendMessageStream — failed turns cannot advance state', () => {
     });
   });
 
+  afterEach(async () => {
+    // Release anything a test held open, including on the failure path, so a
+    // failed assertion cannot leave sendMessageStream pending forever.
+    while (deferredReleases.length > 0) deferredReleases.pop()!();
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+
   describe('when resolution throws (empty response, stream failure)', () => {
     beforeEach(() => {
       (resolveStreamTurn as jest.Mock).mockRejectedValue(
@@ -234,6 +245,9 @@ describe('sendMessageStream — failed turns cannot advance state', () => {
         () =>
           new Promise<void>((resolve) => {
             releaseCleanup = resolve;
+            // Registered so an assertion failure below cannot leave
+            // sendMessageStream awaiting a promise that is never settled.
+            deferredReleases.push(resolve);
           })
       );
       const handle = mockRes();
