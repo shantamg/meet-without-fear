@@ -1,13 +1,13 @@
 /**
- * CHARACTERIZATION of a KNOWN PRE-EXISTING QUIRK in the streaming turn:
+ * CHARACTERIZATION of a KNOWN PRE-EXISTING DEFECT in the streaming turn:
  * malformed boolean tool input becoming a definite `false`.
  *
- * DO NOT "fix" these tests. The quirk exists ACROSS a seam — the tool parser
+ * DO NOT "fix" these tests. The defect exists ACROSS a seam — the tool parser
  * is right to refuse the value, and resolution is right to backfill an absent
  * one; the loss happens between them — so it is pinned by composing the real
  * model and resolution services in the order the controller runs them.
  *
- * When the quirk is genuinely fixed, these tests should fail. That failure is
+ * When the defect is genuinely fixed, these tests should fail. That failure is
  * the signal to delete them, not to loosen them.
  *
  * The other known defect (a mid-stream disconnect truncating the persisted AI
@@ -109,7 +109,7 @@ describe('streaming turn — known pre-existing defects', () => {
    * micro-tag parser, whose absent-tag default is `false`. The turn therefore
    * asserts a definite negative that the model never expressed.
    */
-  it('CHARACTERIZATION (known quirk): malformed boolean tool input is backfilled to a definite false', async () => {
+  it('CHARACTERIZATION (known defect): malformed boolean tool input is backfilled to a definite false', async () => {
     (getModelCompletionWithTools as jest.Mock).mockResolvedValue({
       text: null,
       toolInvocations: [
@@ -131,10 +131,10 @@ describe('streaming turn — known pre-existing defects', () => {
     expect(resolution.metadata.offerFeelHeardCheck).toBe(false);
   });
 
-  // Same quirk via a different malformed shape. This inspects the resolved
+  // Same defect via a different malformed shape. This inspects the resolved
   // metadata object the controller goes on to serialize; it does not itself
   // exercise SSE emission.
-  it('CHARACTERIZATION (known quirk): a malformed object input is also backfilled to false', async () => {
+  it('CHARACTERIZATION (known defect): a malformed object input is also backfilled to false', async () => {
     (getModelCompletionWithTools as jest.Mock).mockResolvedValue({
       text: null,
       toolInvocations: [

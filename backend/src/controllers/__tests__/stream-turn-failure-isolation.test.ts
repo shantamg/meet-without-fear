@@ -1,0 +1,273 @@
+/**
+ * Controller-level orchestration tests for `sendMessageStream`.
+ *
+ * The seam-level suites document that `resolveStreamTurn` mutates the caller's
+ * metadata in place and only then throws the empty-response guard — so after a
+ * failed turn the caller is holding a fully-populated state object (a Stage 3
+ * `proposedNeed`, a Stage 0 `topicFrame`, Stage 4 proposals).
+ *
+ * Nothing in that seam prevents those mutations from being persisted. What
+ * protects the staged model is this controller's early return on `streamError`.
+ * That guarantee is load-bearing and was previously untested, so it is pinned
+ * here: when a turn fails, the persistence and stage-action services must be
+ * unreachable.
+ *
+ * Every extracted service is mocked, because the subject under test is the
+ * controller's sequencing, not the services' behavior.
+ */
+
+import { Request, Response } from 'express';
+import { sendMessageStream } from '../messages';
+import { admitStreamTurn } from '../../services/stream-turn-admission';
+import { assembleStreamTurnContext } from '../../services/stream-turn-context';
+import { runStreamTurnModel } from '../../services/stream-turn-model';
+import { resolveStreamTurn } from '../../services/stream-turn-resolution';
+import { applyStage3NeedActions, persistTurnState } from '../../services/stream-turn-actions';
+import {
+  cleanupFailedStreamTurn,
+  resolveStage3GateTurn,
+  saveAiTurnMessage,
+} from '../../services/stream-turn-persistence';
+import { scheduleStreamTurnBackgroundJobs } from '../../services/stream-turn-background';
+
+jest.mock('../../lib/prisma');
+
+jest.mock('../../services/stream-turn-admission', () => ({
+  admitStreamTurn: jest.fn(),
+}));
+jest.mock('../../services/stream-turn-context', () => ({
+  assembleStreamTurnContext: jest.fn(),
+}));
+jest.mock('../../services/stream-turn-model', () => ({
+  runStreamTurnModel: jest.fn(),
+}));
+jest.mock('../../services/stream-turn-resolution', () => ({
+  resolveStreamTurn: jest.fn(),
+}));
+jest.mock('../../services/stream-turn-actions', () => ({
+  applyStage3NeedActions: jest.fn().mockResolvedValue(undefined),
+  persistTurnState: jest.fn().mockResolvedValue(undefined),
+}));
+jest.mock('../../services/stream-turn-persistence', () => ({
+  cleanupFailedStreamTurn: jest.fn().mockResolvedValue(undefined),
+  saveAiTurnMessage: jest.fn(),
+  resolveStage3GateTurn: jest.fn().mockResolvedValue(null),
+  isReadyForStage3RevealText: jest.fn().mockReturnValue(false),
+}));
+jest.mock('../../services/stream-turn-background', () => ({
+  scheduleStreamTurnBackgroundJobs: jest.fn(),
+}));
+jest.mock('../../services/llm-telemetry', () => ({
+  finalizeTurnMetrics: jest.fn(),
+  estimateContextSizes: jest.fn().mockReturnValue({}),
+  recordContextSizes: jest.fn(),
+}));
+jest.mock('../../services/realtime', () => ({
+  notifyPartner: jest.fn().mockResolvedValue(undefined),
+  publishSessionEvent: jest.fn().mockResolvedValue(undefined),
+}));
+
+const userMessage = {
+  id: 'msg-user-1',
+  content: 'It has been a hard week.',
+  timestamp: new Date('2026-07-22T10:00:00Z'),
+  refiningNeedId: null,
+};
+
+/** Metadata a failed turn leaves populated on the object the controller holds. */
+const dirtyMetadata = {
+  proposedNeed: { need: 'to be heard', category: 'CONNECTION' },
+  topicFrame: 'the trip',
+  offerFeelHeardCheck: true,
+};
+
+function mockRes() {
+  const write = jest.fn();
+  const end = jest.fn();
+  const json = jest.fn();
+  const status = jest.fn().mockReturnValue({ json });
+  let headersSent = false;
+  const res = {
+    status,
+    json,
+    setHeader: jest.fn(),
+    flushHeaders: jest.fn(() => {
+      headersSent = true;
+    }),
+    write,
+    end,
+    get headersSent() {
+      return headersSent;
+    },
+  } as unknown as Response;
+  const raw = () => write.mock.calls.map(([c]) => String(c)).join('');
+  return { res, raw, end, eventNames: () => Array.from(raw().matchAll(/^event: (.+)$/gm)).map((m) => m[1]) };
+}
+
+function mockReq() {
+  return {
+    user: { id: 'user-1' },
+    params: { id: 'session-1' },
+    body: { content: userMessage.content },
+    query: {},
+    on: jest.fn(),
+  } as unknown as Request;
+}
+
+describe('sendMessageStream — failed turns cannot advance state', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (admitStreamTurn as jest.Mock).mockResolvedValue({
+      admitted: true,
+      user: { id: 'user-1' },
+      sessionId: 'session-1',
+      content: userMessage.content,
+      session: { status: 'ACTIVE', topicFrame: null, topicFrameConfirmedAt: null },
+      progress: { id: 'progress-1', gatesSatisfied: {} },
+      currentStage: 3,
+      refiningNeedContext: null,
+      userMessage,
+    });
+    (assembleStreamTurnContext as jest.Mock).mockResolvedValue({
+      history: [],
+      userTurnCount: 1,
+      turnId: 'turn-1',
+      partnerName: 'Bo',
+      userName: 'Ann',
+      isInvitationPhase: false,
+      effectiveStage: 3,
+      prompt: { staticBlock: 's', dynamicBlock: 'd' },
+      messagesWithContext: [],
+    });
+    (runStreamTurnModel as jest.Mock).mockResolvedValue({
+      accumulatedText: 'partial',
+      metadata: { ...dirtyMetadata },
+      captured: {},
+    });
+    (resolveStreamTurn as jest.Mock).mockResolvedValue({
+      accumulatedText: 'the reply',
+      metadata: { ...dirtyMetadata },
+      isDispatchMessage: false,
+    });
+    (saveAiTurnMessage as jest.Mock).mockResolvedValue({ id: 'msg-ai-1', content: 'the reply' });
+  });
+
+  describe('when resolution throws (empty response, stream failure)', () => {
+    beforeEach(() => {
+      (resolveStreamTurn as jest.Mock).mockRejectedValue(
+        new Error('AI response was empty after tag stripping')
+      );
+    });
+
+    it('never reaches the stage-action or persistence services', async () => {
+      const { res } = mockRes();
+
+      await sendMessageStream(mockReq(), res);
+
+      // These are the two services that would write the mutated metadata into
+      // the staged model. Both must be unreachable on the failure path.
+      expect(applyStage3NeedActions).not.toHaveBeenCalled();
+      expect(persistTurnState).not.toHaveBeenCalled();
+      expect(saveAiTurnMessage).not.toHaveBeenCalled();
+    });
+
+    it('cleans up the user message instead', async () => {
+      const { res } = mockRes();
+
+      await sendMessageStream(mockReq(), res);
+
+      expect(cleanupFailedStreamTurn).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 'session-1', userMessageId: userMessage.id })
+      );
+    });
+
+    it('does not schedule background jobs for a failed turn', async () => {
+      const { res } = mockRes();
+
+      await sendMessageStream(mockReq(), res);
+
+      expect(scheduleStreamTurnBackgroundJobs).not.toHaveBeenCalled();
+    });
+
+    it('emits a retryable error and no complete frame', async () => {
+      const handle = mockRes();
+
+      await sendMessageStream(mockReq(), handle.res);
+
+      expect(handle.eventNames()).toContain('error');
+      expect(handle.eventNames()).not.toContain('complete');
+      expect(handle.eventNames()).not.toContain('text_complete');
+      expect(handle.end).toHaveBeenCalled();
+    });
+
+    it('does not emit the mutated metadata on the wire', async () => {
+      const handle = mockRes();
+
+      await sendMessageStream(mockReq(), handle.res);
+
+      // The populated proposedNeed/topicFrame from the failed turn must not
+      // reach the client in any frame.
+      expect(handle.raw()).not.toContain('to be heard');
+      expect(handle.raw()).not.toContain('the trip');
+    });
+  });
+
+  describe('when the model itself throws', () => {
+    beforeEach(() => {
+      (runStreamTurnModel as jest.Mock).mockRejectedValue(new Error('upstream exploded'));
+    });
+
+    it('takes the same cleanup path and advances nothing', async () => {
+      const { res } = mockRes();
+
+      await sendMessageStream(mockReq(), res);
+
+      expect(cleanupFailedStreamTurn).toHaveBeenCalled();
+      expect(applyStage3NeedActions).not.toHaveBeenCalled();
+      expect(persistTurnState).not.toHaveBeenCalled();
+      expect(saveAiTurnMessage).not.toHaveBeenCalled();
+      expect(scheduleStreamTurnBackgroundJobs).not.toHaveBeenCalled();
+    });
+  });
+
+  /**
+   * POSITIVE CONTROL. Without this, every assertion above would still pass if
+   * the controller simply never called these services at all.
+   */
+  describe('on a successful turn (positive control)', () => {
+    it('does reach the stage-action, persistence and background services', async () => {
+      const handle = mockRes();
+
+      await sendMessageStream(mockReq(), handle.res);
+
+      expect(applyStage3NeedActions).toHaveBeenCalled();
+      expect(persistTurnState).toHaveBeenCalled();
+      expect(saveAiTurnMessage).toHaveBeenCalled();
+      expect(scheduleStreamTurnBackgroundJobs).toHaveBeenCalled();
+      expect(cleanupFailedStreamTurn).not.toHaveBeenCalled();
+      expect(handle.eventNames()).toContain('complete');
+    });
+
+    it('applies stage actions before emitting text_complete, and persists after', async () => {
+      const order: string[] = [];
+      (applyStage3NeedActions as jest.Mock).mockImplementation(async () => {
+        order.push('stage-actions');
+      });
+      (saveAiTurnMessage as jest.Mock).mockImplementation(async () => {
+        order.push('save-ai-message');
+        return { id: 'msg-ai-1', content: 'the reply' };
+      });
+      (persistTurnState as jest.Mock).mockImplementation(async () => {
+        order.push('persist-turn-state');
+      });
+      const handle = mockRes();
+
+      await sendMessageStream(mockReq(), handle.res);
+
+      expect(order).toEqual(['stage-actions', 'save-ai-message', 'persist-turn-state']);
+      // text_complete rides between the stage actions and the AI message write.
+      const names = handle.eventNames();
+      expect(names.indexOf('text_complete')).toBeLessThan(names.indexOf('complete'));
+    });
+  });
+});

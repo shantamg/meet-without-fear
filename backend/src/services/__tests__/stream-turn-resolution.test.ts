@@ -17,6 +17,18 @@ jest.mock('../dispatch-handler', () => ({
   handleDispatch: jest.fn().mockResolvedValue(null),
 }));
 
+/**
+ * The `<need>` block carries JSON — `parseNeedBlock` JSON.parses it and
+ * returns null for free prose. Tests that feed it prose pass vacuously, because
+ * the fallback contributes nothing for the stage guard to gate.
+ */
+const NEED_TAG_JSON = JSON.stringify({
+  need: 'from tag',
+  category: 'CONNECTION',
+  description: 'wants acknowledgement',
+  evidence: [],
+});
+
 function captured(overrides: Partial<CapturedHiddenTags> = {}): CapturedHiddenTags {
   return {
     thinking: '',
@@ -78,12 +90,25 @@ describe('stream-turn-resolution', () => {
       expect(result.metadata.offerReadyToShare).toBe(true);
     });
 
+    // POSITIVE CONTROL for the precedence test below. Without this, a <need>
+    // tag that never parses would make the precedence test pass for the wrong
+    // reason (nothing to overwrite rather than tool-wins).
+    it('uses a Stage 3 need from the tag when the tool captured none', async () => {
+      const result = await resolveStreamTurn(
+        params({ currentStage: 3, metadata: {}, captured: captured({ need: NEED_TAG_JSON }) })
+      );
+
+      expect(result.metadata.proposedNeed).toMatchObject({ need: 'from tag' });
+    });
+
     it('does not let a Stage 3 tag overwrite a tool-captured need', async () => {
       const result = await resolveStreamTurn(
         params({
           currentStage: 3,
           metadata: { proposedNeed: { need: 'from tool', category: 'CONNECTION' } },
-          captured: captured({ need: 'from tag' }),
+          // Identical, parseable input to the control above — so the only
+          // difference is that the tool already captured a need.
+          captured: captured({ need: NEED_TAG_JSON }),
         })
       );
 
@@ -92,9 +117,20 @@ describe('stream-turn-resolution', () => {
   });
 
   describe('stage scoping of the tag fallback', () => {
-    it('ignores a <need> tag when the caller is not in Stage 3', async () => {
+    // This pair is what pins the `currentStage === 3` guard: the SAME parseable
+    // input is captured at Stage 3 and ignored at Stage 1. Either half alone
+    // would pass with the guard deleted.
+    it('captures a parseable <need> tag when the caller is in Stage 3', async () => {
       const result = await resolveStreamTurn(
-        params({ currentStage: 1, captured: captured({ need: 'to be heard' }) })
+        params({ currentStage: 3, captured: captured({ need: NEED_TAG_JSON }) })
+      );
+
+      expect(result.metadata.proposedNeed).toMatchObject({ need: 'from tag' });
+    });
+
+    it('ignores the same <need> tag when the caller is not in Stage 3', async () => {
+      const result = await resolveStreamTurn(
+        params({ currentStage: 1, captured: captured({ need: NEED_TAG_JSON }) })
       );
 
       expect(result.metadata.proposedNeed).toBeUndefined();
@@ -128,7 +164,10 @@ describe('stream-turn-resolution', () => {
   });
 
   describe('Stage 4 clarification guard', () => {
-    const walkthrough = { action: 'ACCEPT', needId: 'need-1' } as any;
+    // COVERED is one of the three actions the parser can actually produce
+    // (COVERED | SKIP | NONE); a fixture outside that set would pin a value
+    // production can never emit.
+    const walkthrough = { action: 'COVERED', needId: 'need-1' } as any;
 
     it('cancels a captured walkthrough action when the visible reply asks for clarification', async () => {
       const result = await resolveStreamTurn(
@@ -155,7 +194,7 @@ describe('stream-turn-resolution', () => {
         })
       );
 
-      expect(result.metadata.stage4WalkthroughAction).toMatchObject({ action: 'ACCEPT' });
+      expect(result.metadata.stage4WalkthroughAction).toMatchObject({ action: 'COVERED' });
     });
 
     it('does not apply the guard outside Stage 4', async () => {
@@ -167,7 +206,7 @@ describe('stream-turn-resolution', () => {
         })
       );
 
-      expect(result.metadata.stage4WalkthroughAction).toMatchObject({ action: 'ACCEPT' });
+      expect(result.metadata.stage4WalkthroughAction).toMatchObject({ action: 'COVERED' });
     });
 
     it('leaves an already-NONE action untouched', async () => {

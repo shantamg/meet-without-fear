@@ -34,6 +34,34 @@ jest.mock('../../utils/session', () => ({
 
 const sessionId = 'session-1';
 const userId = 'user-1';
+const partnerId = 'user-2';
+
+/**
+ * The complete set of strings the Stage 3 gate can return. Asserting
+ * membership pins that the gate speaks only in fixed copy — no needs content,
+ * from either party, can be interpolated into it.
+ */
+const CANNED_GATE_RESPONSES = [
+  "Let's first put words to what matters most for you here. What do you need in order to feel clear, grounded, or able to move forward from this?",
+  "I've captured a draft of what matters to you. Please review and confirm your needs before we move any further.",
+  "Your needs are ready for your review. If they still feel right, you can choose to share them for the side-by-side step.",
+  "Your needs are shared. We'll wait until your partner has shared theirs before showing anything side by side.",
+  'Both needs lists are ready to review side by side. Take a look at them and notice what stands out before deciding whether they feel accurate.',
+];
+
+/**
+ * Answers stageProgress lookups from the `where` clause rather than call
+ * order, so the gate logic can reorder its own and partner reads without
+ * silently inverting what these tests assert.
+ */
+function stubGates(gates: { own: Record<string, unknown>; partner: Record<string, unknown> | null }) {
+  (prisma.stageProgress.findUnique as jest.Mock).mockImplementation(async ({ where }: any) => {
+    const target = where.sessionId_userId_stage.userId;
+    if (target === userId) return { gatesSatisfied: gates.own };
+    if (target === partnerId) return gates.partner ? { gatesSatisfied: gates.partner } : null;
+    return null;
+  });
+}
 
 describe('stream-turn-persistence', () => {
   beforeEach(() => {
@@ -141,9 +169,7 @@ describe('stream-turn-persistence', () => {
       (prisma.userVessel.findUnique as jest.Mock).mockResolvedValue({
         identifiedNeeds: [{ id: 'n1', confirmed: true }],
       });
-      (prisma.stageProgress.findUnique as jest.Mock)
-        .mockResolvedValueOnce({ gatesSatisfied: { needsShared: true, needsConfirmed: true } })
-        .mockResolvedValueOnce({ gatesSatisfied: { needsShared: false } });
+      stubGates({ own: { needsShared: true, needsConfirmed: true }, partner: { needsShared: false } });
 
       const result = await resolveStage3GateTurn({
         sessionId,
@@ -159,9 +185,7 @@ describe('stream-turn-persistence', () => {
       (prisma.userVessel.findUnique as jest.Mock).mockResolvedValue({
         identifiedNeeds: [{ id: 'n1', confirmed: true }],
       });
-      (prisma.stageProgress.findUnique as jest.Mock)
-        .mockResolvedValueOnce({ gatesSatisfied: { needsShared: true, needsConfirmed: true } })
-        .mockResolvedValueOnce({ gatesSatisfied: { needsShared: true } });
+      stubGates({ own: { needsShared: true, needsConfirmed: true }, partner: { needsShared: true } });
 
       const result = await resolveStage3GateTurn({
         sessionId,
@@ -171,6 +195,55 @@ describe('stream-turn-persistence', () => {
       });
 
       expect(result?.text).toContain('Both needs lists are ready');
+    });
+
+    /**
+     * PRIVACY BOUNDARY. The gate decides what to say from the partner's
+     * stageProgress GATE FLAGS only. It must never read the partner's needs
+     * content — not even on the fully-revealed path, where the temptation to
+     * summarise "what they said" is highest. The reveal itself happens in the
+     * consented side-by-side UI, not in this canned text.
+     */
+    it('never reads the partner vessel, even on the fully-revealed path', async () => {
+      (prisma.userVessel.findUnique as jest.Mock).mockResolvedValue({
+        identifiedNeeds: [{ id: 'n1', confirmed: true, need: 'my own need' }],
+      });
+      stubGates({ own: { needsShared: true, needsConfirmed: true }, partner: { needsShared: true } });
+
+      const result = await resolveStage3GateTurn({
+        sessionId,
+        userId,
+        currentStage: 3,
+        content: "I'm ready to see the lists",
+      });
+
+      // Every vessel read is scoped to the caller; the partner's is never fetched.
+      const vesselReads = (prisma.userVessel.findUnique as jest.Mock).mock.calls;
+      expect(vesselReads.length).toBeGreaterThan(0);
+      for (const [args] of vesselReads) {
+        expect(args.where.userId_sessionId.userId).toBe(userId);
+      }
+      expect(prisma.identifiedNeed.findMany).not.toHaveBeenCalled();
+      expect(prisma.identifiedNeed.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('returns only canned gate text, never model or partner prose', async () => {
+      (prisma.userVessel.findUnique as jest.Mock).mockResolvedValue({
+        identifiedNeeds: [{ id: 'n1', confirmed: true, need: 'PARTNER_SECRET_NEED' }],
+      });
+      stubGates({ own: { needsShared: true, needsConfirmed: true }, partner: { needsShared: true } });
+
+      const result = await resolveStage3GateTurn({
+        sessionId,
+        userId,
+        currentStage: 3,
+        content: "I'm ready to see the lists",
+      });
+
+      // Needs content never appears in the gate response, so no needs text can
+      // leak through this path regardless of whose vessel was loaded.
+      expect(result?.text).not.toContain('PARTNER_SECRET_NEED');
+      expect(CANNED_GATE_RESPONSES).toContain(result?.text);
     });
 
     it('does not reveal anything when there is no partner yet', async () => {

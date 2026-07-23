@@ -159,7 +159,7 @@ describe('stream-turn-model', () => {
     });
 
     // The downstream consequence of this refusal — malformed input becoming a
-    // definite `false` once resolution backfills it — is a known quirk pinned
+    // definite `false` once resolution backfills it — is a known defect pinned
     // in stream-turn-known-defects.test.ts, which composes both services.
     it('refuses a malformed boolean rather than coercing it to true', async () => {
       (getModelCompletionWithTools as jest.Mock).mockResolvedValue({

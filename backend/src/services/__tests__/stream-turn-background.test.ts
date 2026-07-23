@@ -127,6 +127,16 @@ describe('stream-turn-background', () => {
     });
   });
 
+  /**
+   * NOTE on how these tests actually catch a regression: it is the
+   * `await settle()` that does the work, NOT `expect(...).not.toThrow()`,
+   * which only sees synchronous throws. Settling lets a rejection that no
+   * longer has a `.catch()` surface as an unhandled rejection, which Jest
+   * fails the test on. Do not remove the settle as "redundant".
+   *
+   * Verified by mutation: deleting the summary/embedding `.catch()` handler in
+   * stream-turn-background.ts fails five of the tests below.
+   */
   describe('a failing background job cannot fail the turn', () => {
     it('does not throw when the summary update rejects', async () => {
       (updateSessionSummary as jest.Mock).mockRejectedValue(new Error('summarizer down'));
