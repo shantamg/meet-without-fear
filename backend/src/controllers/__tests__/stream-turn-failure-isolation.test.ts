@@ -81,8 +81,18 @@ const dirtyMetadata = {
   offerFeelHeardCheck: true,
 };
 
+/**
+ * A single ordered log of BOTH emitted SSE frames and downstream service
+ * calls. Asserting frame order and service order separately cannot catch a
+ * frame moving across a service boundary, so they share one timeline.
+ */
+let timeline: string[] = [];
+
 function mockRes() {
-  const write = jest.fn();
+  const write = jest.fn((chunk: unknown) => {
+    const match = /^event: (.+)$/m.exec(String(chunk));
+    if (match) timeline.push(`frame:${match[1]}`);
+  });
   const end = jest.fn();
   const json = jest.fn();
   const status = jest.fn().mockReturnValue({ json });
@@ -101,7 +111,18 @@ function mockRes() {
     },
   } as unknown as Response;
   const raw = () => write.mock.calls.map(([c]) => String(c)).join('');
-  return { res, raw, end, eventNames: () => Array.from(raw().matchAll(/^event: (.+)$/gm)).map((m) => m[1]) };
+  /** Payload of the first frame with the given name, parsed. */
+  const payload = (name: string) => {
+    const m = new RegExp(`^event: ${name}\\ndata: (.+)$`, 'm').exec(raw());
+    return m ? JSON.parse(m[1]) : null;
+  };
+  return {
+    res,
+    raw,
+    end,
+    payload,
+    eventNames: () => Array.from(raw().matchAll(/^event: (.+)$/gm)).map((m) => m[1]),
+  };
 }
 
 function mockReq() {
@@ -117,6 +138,16 @@ function mockReq() {
 describe('sendMessageStream — failed turns cannot advance state', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    timeline = [];
+    (applyStage3NeedActions as jest.Mock).mockImplementation(async () => {
+      timeline.push('service:applyStage3NeedActions');
+    });
+    (persistTurnState as jest.Mock).mockImplementation(async () => {
+      timeline.push('service:persistTurnState');
+    });
+    (scheduleStreamTurnBackgroundJobs as jest.Mock).mockImplementation(() => {
+      timeline.push('service:scheduleBackgroundJobs');
+    });
     (admitStreamTurn as jest.Mock).mockResolvedValue({
       admitted: true,
       user: { id: 'user-1' },
@@ -149,7 +180,10 @@ describe('sendMessageStream — failed turns cannot advance state', () => {
       metadata: { ...dirtyMetadata },
       isDispatchMessage: false,
     });
-    (saveAiTurnMessage as jest.Mock).mockResolvedValue({ id: 'msg-ai-1', content: 'the reply' });
+    (saveAiTurnMessage as jest.Mock).mockImplementation(async () => {
+      timeline.push('service:saveAiTurnMessage');
+      return { id: 'msg-ai-1', content: 'the reply' };
+    });
   });
 
   describe('when resolution throws (empty response, stream failure)', () => {
@@ -197,18 +231,25 @@ describe('sendMessageStream — failed turns cannot advance state', () => {
       expect(handle.eventNames()).toContain('error');
       expect(handle.eventNames()).not.toContain('complete');
       expect(handle.eventNames()).not.toContain('text_complete');
+      // The payload matters, not just the frame name: the client decides
+      // whether to offer a retry from this flag.
+      expect(handle.payload('error')).toEqual({
+        message: 'An error occurred while generating the response.',
+        retryable: true,
+      });
       expect(handle.end).toHaveBeenCalled();
     });
 
-    it('does not emit the mutated metadata on the wire', async () => {
+    it('does not emit any of the mutated metadata on the wire', async () => {
       const handle = mockRes();
 
       await sendMessageStream(mockReq(), handle.res);
 
-      // The populated proposedNeed/topicFrame from the failed turn must not
-      // reach the client in any frame.
-      expect(handle.raw()).not.toContain('to be heard');
-      expect(handle.raw()).not.toContain('the trip');
+      // EVERY value the failed turn left populated must be absent, not just a
+      // sample of them.
+      for (const leaked of ['to be heard', 'CONNECTION', 'the trip', 'offerFeelHeardCheck']) {
+        expect(handle.raw()).not.toContain(leaked);
+      }
     });
   });
 
@@ -248,26 +289,25 @@ describe('sendMessageStream — failed turns cannot advance state', () => {
       expect(handle.eventNames()).toContain('complete');
     });
 
-    it('applies stage actions before emitting text_complete, and persists after', async () => {
-      const order: string[] = [];
-      (applyStage3NeedActions as jest.Mock).mockImplementation(async () => {
-        order.push('stage-actions');
-      });
-      (saveAiTurnMessage as jest.Mock).mockImplementation(async () => {
-        order.push('save-ai-message');
-        return { id: 'msg-ai-1', content: 'the reply' };
-      });
-      (persistTurnState as jest.Mock).mockImplementation(async () => {
-        order.push('persist-turn-state');
-      });
+    it('interleaves frames and services in one exact sequence', async () => {
       const handle = mockRes();
 
       await sendMessageStream(mockReq(), handle.res);
 
-      expect(order).toEqual(['stage-actions', 'save-ai-message', 'persist-turn-state']);
-      // text_complete rides between the stage actions and the AI message write.
-      const names = handle.eventNames();
-      expect(names.indexOf('text_complete')).toBeLessThan(names.indexOf('complete'));
+      // One combined timeline, asserted exactly. Frame order and service order
+      // checked separately would not catch a frame moving across a service
+      // boundary — nor would an indexOf comparison notice a frame that stopped
+      // being emitted at all (indexOf returns -1, which compares as "earlier").
+      expect(timeline).toEqual([
+        'frame:user_message',
+        'service:applyStage3NeedActions',
+        'frame:metadata',
+        'frame:text_complete',
+        'service:saveAiTurnMessage',
+        'service:persistTurnState',
+        'frame:complete',
+        'service:scheduleBackgroundJobs',
+      ]);
     });
   });
 });
