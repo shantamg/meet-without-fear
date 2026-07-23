@@ -591,6 +591,81 @@ describe('useRealtime', () => {
       }
     });
 
+    it('keeps AI response, AI error and memory suggestion content out of production logs', async () => {
+      // Regression cover for the three remaining __DEV__-gated sites, so all
+      // five changed console calls are pinned rather than just the two the
+      // drop-path test reaches.
+      const globals = globalThis as unknown as { __DEV__: boolean };
+      const wasDev = globals.__DEV__;
+      globals.__DEV__ = false;
+
+      const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+      try {
+        const sessionHandler = await captureHandler({
+          sessionId: 'session-123',
+          onAIResponse: jest.fn(),
+          onAIError: jest.fn(),
+        });
+
+        act(() => {
+          sessionHandler({
+            name: 'message.ai_response',
+            data: envelope({
+              forUserId: currentUserId,
+              message: {
+                id: 'LEAK-VIA-MESSAGE-ID',
+                sessionId: 'session-123',
+                senderId: null,
+                role: 'AI',
+                content: 'LEAK-VIA-MESSAGE-CONTENT',
+                stage: 1,
+                timestamp: '2026-05-30T12:00:00.000Z',
+              },
+            }),
+          });
+          sessionHandler({
+            name: 'message.error',
+            data: envelope({
+              forUserId: currentUserId,
+              userMessageId: 'msg-1',
+              error: 'LEAK-VIA-ERROR-TEXT',
+              canRetry: true,
+            }),
+          });
+        });
+
+        const { handler: userHandler } = await captureUserChannelHandler({
+          onMemorySuggestion: jest.fn(),
+        });
+        act(() => {
+          userHandler({
+            name: 'memory.suggested',
+            data: {
+              sessionId: 'session-123',
+              timestamp: 1750000000000,
+              suggestion: { id: 'mem-1', suggestedContent: 'LEAK-VIA-SUGGESTION' },
+            },
+          });
+        });
+
+        const consoleOutput = JSON.stringify([logSpy.mock.calls, warnSpy.mock.calls]);
+        for (const sentinel of [
+          'LEAK-VIA-MESSAGE-ID',
+          'LEAK-VIA-MESSAGE-CONTENT',
+          'LEAK-VIA-ERROR-TEXT',
+          'LEAK-VIA-SUGGESTION',
+        ]) {
+          expect(consoleOutput).not.toContain(sentinel);
+        }
+      } finally {
+        logSpy.mockRestore();
+        warnSpy.mockRestore();
+        globals.__DEV__ = wasDev;
+      }
+    });
+
     it('keeps delivering events when Sentry itself throws', async () => {
       // Reporting runs inside the Ably callback. If addBreadcrumb throws and the
       // exception escapes, the user-channel case would skip the refetch that a
