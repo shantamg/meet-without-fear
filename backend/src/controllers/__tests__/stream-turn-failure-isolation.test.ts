@@ -137,8 +137,13 @@ function mockReq() {
 
 describe('sendMessageStream — failed turns cannot advance state', () => {
   beforeEach(() => {
+    // `clearMocks` clears recorded calls but NOT implementations, so any
+    // mockImplementation set inside a test would leak into the next one.
+    // Every mock this suite reconfigures is therefore reset explicitly here.
     jest.clearAllMocks();
     timeline = [];
+    (cleanupFailedStreamTurn as jest.Mock).mockResolvedValue(undefined);
+    (resolveStage3GateTurn as jest.Mock).mockResolvedValue(null);
     (applyStage3NeedActions as jest.Mock).mockImplementation(async () => {
       timeline.push('service:applyStage3NeedActions');
     });
@@ -213,6 +218,40 @@ describe('sendMessageStream — failed turns cannot advance state', () => {
       expect(cleanupFailedStreamTurn).toHaveBeenCalledWith(
         expect.objectContaining({ sessionId: 'session-1', userMessageId: userMessage.id })
       );
+    });
+
+    /**
+     * The cleanup must be AWAITED, not fire-and-forget. If the client is told
+     * the turn failed before the user message is actually deleted, an
+     * immediate retry races the delete and can leave a duplicate user message
+     * in the conversation. Asserting only that cleanup "was called" does not
+     * catch a dropped `await`, so this holds the cleanup open and checks that
+     * nothing reaches the client until it resolves.
+     */
+    it('does not tell the client the turn failed until cleanup has finished', async () => {
+      let releaseCleanup!: () => void;
+      (cleanupFailedStreamTurn as jest.Mock).mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            releaseCleanup = resolve;
+          })
+      );
+      const handle = mockRes();
+
+      const inFlight = sendMessageStream(mockReq(), handle.res);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      // Cleanup is still running: the client has been told nothing and the
+      // response is still open.
+      expect(cleanupFailedStreamTurn).toHaveBeenCalled();
+      expect(handle.eventNames()).not.toContain('error');
+      expect(handle.end).not.toHaveBeenCalled();
+
+      releaseCleanup();
+      await inFlight;
+
+      expect(handle.eventNames()).toContain('error');
+      expect(handle.end).toHaveBeenCalled();
     });
 
     it('does not schedule background jobs for a failed turn', async () => {
