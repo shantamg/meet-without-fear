@@ -547,6 +547,50 @@ describe('useRealtime', () => {
       expect(JSON.stringify(breadcrumb)).not.toContain('SECRET-CONFESSION');
     });
 
+    it('keeps wire-derived content out of production console output', async () => {
+      // Sentry's console integration captures console arguments as breadcrumbs,
+      // and beforeBreadcrumb does not sanitize values under data.arguments. So
+      // sanitizing only the explicit breadcrumb is not enough — the console path
+      // has to be clean too. Exercised with __DEV__ false, since the raw-value
+      // branches are dev-only and Sentry is disabled in dev.
+      const globals = globalThis as unknown as { __DEV__: boolean };
+      const wasDev = globals.__DEV__;
+      globals.__DEV__ = false;
+
+      const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+      try {
+        const sessionHandler = await captureHandler({ sessionId: 'session-123' });
+        act(() => {
+          // Valid envelope, hostile name, addressed to the partner: this takes
+          // the privacy-drop path, which logs the event name.
+          sessionHandler({
+            name: 'LEAK-VIA-EVENT-NAME',
+            data: envelope({ forUserId: partnerId }),
+          });
+          // Malformed envelope: takes the validation-drop path.
+          sessionHandler({ name: 'LEAK-VIA-EVENT-NAME', data: null });
+        });
+
+        const { handler: userHandler } = await captureUserChannelHandler({});
+        act(() => {
+          userHandler({
+            name: 'session.updated',
+            data: { sessionId: 'session-123', secret: 'LEAK-VIA-PAYLOAD' },
+          });
+        });
+
+        const consoleOutput = JSON.stringify([logSpy.mock.calls, warnSpy.mock.calls]);
+        expect(consoleOutput).not.toContain('LEAK-VIA-EVENT-NAME');
+        expect(consoleOutput).not.toContain('LEAK-VIA-PAYLOAD');
+      } finally {
+        logSpy.mockRestore();
+        warnSpy.mockRestore();
+        globals.__DEV__ = wasDev;
+      }
+    });
+
     it('keeps delivering events when Sentry itself throws', async () => {
       // Reporting runs inside the Ably callback. If addBreadcrumb throws and the
       // exception escapes, the user-channel case would skip the refetch that a

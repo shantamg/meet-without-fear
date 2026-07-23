@@ -368,7 +368,10 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
       // Session channels are broadcast. Drop private payloads for other users
       // before they reach screen-level handlers.
       if (!isRealtimePayloadAddressedToCurrentUser(eventData, currentUserId)) {
-        console.log('[Realtime] Dropping event addressed to a different user:', eventName);
+        console.log(
+          '[Realtime] Dropping event addressed to a different user:',
+          __DEV__ ? eventName : safeEventName(eventName, 'session')
+        );
         return;
       }
 
@@ -422,7 +425,11 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
           if (callbacksRef.current.onAIResponse) {
             // Only handle if this message is for the current user
             if (parsed.data.forUserId === currentUserId) {
-              console.log('[Realtime] AI response received:', parsed.data.message?.id);
+              // Wire-derived: dev only. Sentry's console integration turns
+              // console args into breadcrumbs in production.
+              if (__DEV__) {
+                console.log('[Realtime] AI response received:', parsed.data.message?.id);
+              }
               callbacksRef.current.onAIResponse(
                 parsed.data as unknown as MessageAIResponsePayload
               );
@@ -434,7 +441,10 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
           if (callbacksRef.current.onAIError) {
             // Only handle if this error is for the current user
             if (parsed.data.forUserId === currentUserId) {
-              console.log('[Realtime] AI error received:', parsed.data.error);
+              // Wire-derived error text: dev only (see note above).
+              if (__DEV__) {
+                console.log('[Realtime] AI error received:', parsed.data.error);
+              }
               callbacksRef.current.onAIError(parsed.data as unknown as MessageErrorPayload);
             }
           }
@@ -864,13 +874,22 @@ export function useUserSessionUpdates(
 
   const handleEvent = useCallback(
     (eventName: UserEventType, _data: UserEventData) => {
-      console.log('[UserSessionUpdates] Received event:', eventName, _data);
+      // The payload is wire-derived and can carry private content, so it is
+      // logged in dev only; production keeps just the sanitized event name.
+      if (__DEV__) {
+        console.log('[UserSessionUpdates] Received event:', eventName, _data);
+      } else {
+        console.log('[UserSessionUpdates] Received event:', safeEventName(eventName, 'user'));
+      }
 
       // Handle memory suggestions targeted to this specific user
       if (eventName === 'memory.suggested') {
         const suggestion = (_data as { suggestion?: { id: string; suggestedContent: string; category: string; confidence: string; evidence: string } }).suggestion;
         if (suggestion && optionsRef.current?.onMemorySuggestion) {
-          console.log('[UserSessionUpdates] Memory suggestion received:', suggestion);
+          // Carries suggestedContent — the user's own private text. Dev only.
+          if (__DEV__) {
+            console.log('[UserSessionUpdates] Memory suggestion received:', suggestion);
+          }
           optionsRef.current.onMemorySuggestion({
             ...suggestion,
             sessionId: _data.sessionId,
