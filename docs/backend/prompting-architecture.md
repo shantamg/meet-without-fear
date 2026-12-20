@@ -1,14 +1,14 @@
 ---
 title: Backend Prompting Architecture Audit
 sidebar_position: 5
-description: "Last Updated: 2026-03-11"
+description: "Last Updated: 2026-12-19"
 created: 2026-03-11
-updated: 2026-05-10
+updated: 2026-12-19
 status: living
 ---
 # Backend Prompting Architecture Audit
 
-**Last Updated:** 2026-04-20
+**Last Updated:** 2026-12-19
 
 This document provides a comprehensive overview of how prompting works in the Meet Without Fear backend, including prompt construction, model usage, parallel vs sequential operations, and memory handling.
 

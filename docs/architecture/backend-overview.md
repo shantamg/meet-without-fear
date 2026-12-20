@@ -3,7 +3,7 @@ title: Architecture
 sidebar_position: 2
 description: "Analysis Date: 2026-03-11"
 created: 2026-03-11
-updated: 2026-05-18
+updated: 2026-12-20
 status: living
 ---
 # Architecture
@@ -133,7 +133,7 @@ status: living
 **Backend API Server:**
 - Location: `backend/src/app.ts` (middleware + route mounting) and `backend/src/server.ts` (HTTP + WebSocket listener)
 - Triggers: `npm run dev:api` in development; PORT=3000 (default) in production
-- Responsibilities: Initializes Express app with middleware; mounts all route modules under both `/api` and `/api/v1` (dual-prefix for compatibility); attaches the `/realtime` WebSocket for real-time transcription via `attachRealtimeWebSocket(server)` (requires Clerk JWT via `?token=` query parameter on upgrade); handles errors consistently; graceful shutdown on SIGTERM/SIGINT (closes HTTP server, disconnects Prisma, flushes Sentry, force-exits after 10 s timeout)
+- Responsibilities: Initializes Express app with middleware; mounts all route modules under both `/api` and `/api/v1` (dual-prefix for compatibility); attaches the `/realtime` WebSocket for real-time transcription via `attachRealtimeWebSocket(server)` (requires Clerk JWT via `?token=` query parameter on upgrade); handles errors consistently; initializes Sentry error tracking via `sentry-options.ts` (request data filtering, PII scrubbing); graceful shutdown on SIGTERM/SIGINT (closes HTTP server, disconnects Prisma, flushes Sentry, force-exits after 10 s timeout)
 - Compression: the compression middleware is explicitly disabled for `/messages/stream` paths to prevent SSE buffering
 - **Scanner Filter:** `backend/src/middleware/scanner-filter.ts` sits early in the middleware chain (before logging) and silently returns a plain 404 for known vulnerability-scanner paths (`.php`, `.asp`, `.aspx`, `.jsp`, `.cgi` extensions; `/wp-admin`, `/wp-login`, `/phpmyadmin`, etc.). This keeps application logs clean of automated probe noise without incurring any logging overhead.
 
@@ -191,7 +191,13 @@ status: living
 ## Cross-Cutting Concerns
 
 **Logging:**
-- Backend: Winston structured logger (`backend/src/lib/logger.ts`) with JSON output in production, pretty-print in development; automatically injects request context (turnId, sessionId, userId, requestId); PII fields stripped via `beforeSend` hook before transmission
+- Backend: Winston structured logger (`backend/src/lib/logger.ts`) with JSON output in production, pretty-print in development; automatically injects request context (turnId, sessionId, userId, requestId)
+- **Sentry Configuration** (`backend/src/lib/sentry-options.ts`):
+  - **Request Data Filtering**: `requestDataIntegration` with all includes disabled (no cookies, body, headers, query strings, URLs)
+  - **HTTP Integration**: `httpIntegration` with `maxIncomingRequestBodySize: 'none'` to prevent body capture
+  - **Transaction-Level Scrubbing**: `beforeSendTransaction()` hook removes query strings and request header attributes from span data
+  - **PII Flag**: `sendDefaultPii: false` configured; additional PII stripping via `beforeSend` hook
+  - **Purpose**: Multi-layer approach prevents Authorization headers, sensitive query parameters, and request bodies from reaching Sentry
 - **4xx vs 5xx split:** Client errors (4xx) are logged at `warn` level and do NOT trigger Sentry; only server errors (5xx) and unhandled async errors are logged at `error` level and forwarded to Sentry. This keeps Sentry focused on true server failures rather than client mistakes.
 - Mobile: Handled by error tracking provider (Sentry integration possible); development console logs
 
