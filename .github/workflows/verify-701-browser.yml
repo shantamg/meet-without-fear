@@ -57,14 +57,16 @@ jobs:
     # run 50586951899).
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # One entry now: only the 15 tests of the default suite that run 50591450024
+    # could not start. Their specs select devices['iPhone 12'], which means
+    # WebKit, and that run installed Chromium alone. The 7 other default tests
+    # and all 19 two-browser tests passed in that run and are not run again.
     strategy:
       fail-fast: false
       matrix:
         include:
           - suite: default
             config: playwright.config.ts
-          - suite: two-browser
-            config: playwright.two-browser.config.ts
 
     env:
       TZ: UTC
@@ -180,7 +182,7 @@ jobs:
       # land in ~/.cache/ms-playwright, where the tests, still on Node 26,
       # find them. `--only-shell`: the configs set neither `headless` nor
       # `channel`, so the tests use the headless shell.
-      - name: Install Chromium for Playwright (runner's own Node, not 26)
+      - name: Install Chromium and WebKit for Playwright (runner's own Node, not 26)
         working-directory: e2e
         timeout-minutes: 10
         run: |
@@ -193,7 +195,7 @@ jobs:
           esac
           cli=../node_modules/@playwright/test/cli.js
           [ -f "$cli" ] || { echo "::error::$cli not found"; exit 1; }
-          "$runner_node" "$cli" install --with-deps --only-shell chromium
+          "$runner_node" "$cli" install --with-deps --only-shell chromium webkit
 
       - name: Record versions
         run: |
@@ -208,15 +210,66 @@ jobs:
           os="$(uname -a)"; echo "runner: $os" >>"$v"
           cat "$RUNNER_TEMP/evidence/versions.txt"
 
-      - name: Run the suite (npx playwright test --config=${{ matrix.config }})
+      # The selection, by the config's own projects and with no test or config
+      # changed: the 15 blocked tests are every test of these 7 projects (one
+      # spec file each). The next step proves it before anything runs: the
+      # listing must be exactly the 15 file:line entries that failed for the
+      # missing WebKit in run 50591450024.
+      - name: The selection is exactly the 15 blocked tests
+        working-directory: e2e
+        env:
+          PROJECTS: >-
+            --project=user-a-journey --project=partner-journey
+            --project=reconciler-share-accepted --project=reconciler-share-declined
+            --project=reconciler-share-refined --project=reconciler-no-gaps
+            --project=transition-message-display
+        run: |
+          mkdir -p results
+          # shellcheck disable=SC2086
+          npx playwright test --config=${{ matrix.config }} $PROJECTS --list | tee results/selection.txt
+          # Every listed row, whatever its file name: "  [project] › file:line:col › title".
+          grep -E '^[[:space:]]*\[' results/selection.txt >results/selection-rows.txt
+          sed -E 's/^[[:space:]]*\[[^]]+\] › ([^ ]+):([0-9]+):[0-9]+ › .*$/\1:\2/' results/selection-rows.txt \
+            | sort >results/selection-ids.txt
+          sort >results/expected-ids.txt <<'EOF'
+          single-user-journey.spec.ts:357
+          single-user-journey.spec.ts:400
+          partner-journey.spec.ts:127
+          stage-2-empathy/reconciler/gaps-detected-share-accepted.spec.ts:167
+          stage-2-empathy/reconciler/gaps-detected-share-accepted.spec.ts:241
+          stage-2-empathy/reconciler/gaps-detected-share-declined.spec.ts:164
+          stage-2-empathy/reconciler/gaps-detected-share-declined.spec.ts:217
+          stage-2-empathy/reconciler/gaps-detected-share-refined.spec.ts:179
+          stage-2-empathy/reconciler/gaps-detected-share-refined.spec.ts:202
+          stage-2-empathy/reconciler/gaps-detected-share-refined.spec.ts:270
+          stage-2-empathy/reconciler/no-gaps-proceed-directly.spec.ts:183
+          stage-2-empathy/reconciler/no-gaps-proceed-directly.spec.ts:339
+          stage-2-empathy/reconciler/no-gaps-proceed-directly.spec.ts:360
+          transition-message-display.spec.ts:57
+          transition-message-display.spec.ts:190
+          EOF
+          diff -u results/expected-ids.txt results/selection-ids.txt
+          [ "$(wc -l <results/selection-rows.txt)" -eq 15 ]
+          grep -qx 'Total: 15 tests in 7 files' results/selection.txt
+          # Nothing else may be in the listing: its header, the rows, the total, blank lines.
+          if grep -vE '^(Listing tests:|[[:space:]]*\[.*|Total: 15 tests in 7 files|[[:space:]]*)$' results/selection.txt; then
+            echo "::error::the listing has a line that is not a test row"; exit 1
+          fi
+
+      - name: Run the 15 tests (npx playwright test --config=${{ matrix.config }}, 7 projects)
         working-directory: e2e
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: results/results.json
           PLAYWRIGHT_JUNIT_OUTPUT_NAME: results/junit.xml
           PLAYWRIGHT_HTML_OPEN: never
+          PROJECTS: >-
+            --project=user-a-journey --project=partner-journey
+            --project=reconciler-share-accepted --project=reconciler-share-declined
+            --project=reconciler-share-refined --project=reconciler-no-gaps
+            --project=transition-message-display
         run: |
-          mkdir -p results
-          npx playwright test --config=${{ matrix.config }} --reporter=list,json,junit,html 2>&1 \
+          # shellcheck disable=SC2086
+          npx playwright test --config=${{ matrix.config }} $PROJECTS --reporter=list,json,junit,html 2>&1 \
             | tee "$RUNNER_TEMP/evidence/stdout.log"
 
       - name: Save the PostgreSQL log
