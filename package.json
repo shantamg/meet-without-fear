@@ -29,7 +29,7 @@
     "dev:api": "npm run dev:watch --workspace=backend",
     "test": "npm --workspaces run test --if-present",
     "check": "npm --workspaces run check --if-present",
-    "lint": "npm --workspaces run lint --if-present || true",
+    "lint": "npm --workspaces run lint --if-present",
     "migrate": "./scripts/migrate-all.sh",
     "prisma": "npm exec --workspace backend prisma",
     "db:reset": "npm run prisma -- migrate reset",
@@ -45,13 +45,18 @@
     "dev:status": "cd tools/status-dashboard && npm run dev",
     "deploy:status": "cd tools/status-dashboard && vercel --prod",
     "e2e": "npm --workspace e2e run e2e",
+    "test:e2e": "npm --workspace e2e run test:e2e",
+    "test:e2e:full": "npm --workspace e2e run test:e2e:full",
+    "test:e2e:mobile": "tsx e2e/mobile/run-flows.ts",
+    "build:e2e:mobile": "tsx e2e/mobile/build-app.ts",
     "e2e:headed": "npm --workspace e2e run e2e:headed",
     "e2e:select": "node e2e/scripts/run-test.mjs",
     "e2e:ui": "npm --workspace e2e run e2e:ui",
-    "e2e:report": "npm --workspace e2e run e2e:report"
+    "e2e:report": "npm --workspace e2e run e2e:report",
+    "e2e:local": "npm --workspace e2e run e2e:local"
   },
   "engines": {
-    "node": "20.x"
+    "node": "26.x"
   },
   "devDependencies": {
     "better-sqlite3": "^12.5.0",
@@ -60,16 +65,20 @@
   },
   "dependencies": {
     "@vercel/blob": "^2.3.3",
-    "react": "19.1.0",
-    "react-dom": "19.1.0"
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
   },
   "overrides": {
-    "react": "19.1.0",
-    "react-dom": "19.1.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
     "webpack": "5.95.0",
     "@types/express-serve-static-core": "5.1.0",
     "@anthropic-ai/sdk": ">=0.91.1",
-    "fast-uri": ">=3.1.2",
-    "fast-xml-builder": ">=1.2.0"
+    "fast-uri": "^3.1.9",
+    "fast-xml-builder": ">=1.2.0",
+    "pg": "8.23.0",
+    "tinypool": "^2.1.2",
+    "websocket-driver": "^0.8.3",
+    "tar": ">=8.0.2"
   }
 }

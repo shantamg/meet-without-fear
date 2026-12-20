@@ -94,10 +94,10 @@ describe('useMessages', () => {
         hasMore: false,
       });
 
-      const { result } = renderHook(
-        () => useMessages({ sessionId: 'session-123' }),
-        { wrapper: createWrapper() }
-      );
+      const { result } = await renderHook(
+              () => useMessages({ sessionId: 'session-123' }),
+              { wrapper: createWrapper() }
+            );
 
       expect(result.current.isLoading).toBe(true);
 
@@ -116,10 +116,10 @@ describe('useMessages', () => {
         hasMore: false,
       });
 
-      const { result } = renderHook(
-        () => useMessages({ sessionId: 'session-123', stage: Stage.WITNESS }),
-        { wrapper: createWrapper() }
-      );
+      const { result } = await renderHook(
+              () => useMessages({ sessionId: 'session-123', stage: Stage.WITNESS }),
+              { wrapper: createWrapper() }
+            );
 
       await waitFor(() => {
         expect(result.current.isLoading).toBe(false);
@@ -135,10 +135,10 @@ describe('useMessages', () => {
         cursor: 'next-cursor',
       });
 
-      const { result } = renderHook(
-        () => useMessages({ sessionId: 'session-123', limit: 20, cursor: 'prev-cursor' }),
-        { wrapper: createWrapper() }
-      );
+      const { result } = await renderHook(
+              () => useMessages({ sessionId: 'session-123', limit: 20, cursor: 'prev-cursor' }),
+              { wrapper: createWrapper() }
+            );
 
       await waitFor(() => {
         expect(result.current.isLoading).toBe(false);
@@ -150,10 +150,10 @@ describe('useMessages', () => {
     });
 
     it('does not fetch when sessionId is empty', async () => {
-      const { result } = renderHook(
-        () => useMessages({ sessionId: '' }),
-        { wrapper: createWrapper() }
-      );
+      const { result } = await renderHook(
+              () => useMessages({ sessionId: '' }),
+              { wrapper: createWrapper() }
+            );
 
       expect(result.current.fetchStatus).toBe('idle');
       expect(mockGet).not.toHaveBeenCalled();
@@ -165,31 +165,31 @@ describe('useMessages', () => {
       mockGet
         .mockResolvedValueOnce({
           messages: [
-            { ...mockMessage, id: 'msg-older-visible', timestamp: '2024-01-01T00:00:00.000Z' },
-            { ...mockAiMessage, id: 'msg-newest-visible', timestamp: '2024-01-01T00:00:01.000Z' },
+            { ...mockMessage, id: 'msg-older-visible', seq: 41, timestamp: '2024-01-01T00:00:00.000Z' },
+            { ...mockAiMessage, id: 'msg-newest-visible', seq: 42, timestamp: '2024-01-01T00:00:01.000Z' },
           ],
           hasMore: true,
         })
         .mockResolvedValueOnce({
           messages: [
-            { ...mockMessage, id: 'msg-older-page', timestamp: '2023-12-31T23:59:58.000Z' },
-            { ...mockAiMessage, id: 'msg-newer-in-older-page', timestamp: '2023-12-31T23:59:59.000Z' },
+            { ...mockMessage, id: 'msg-older-page', seq: 39, timestamp: '2023-12-31T23:59:58.000Z' },
+            { ...mockAiMessage, id: 'msg-newer-in-older-page', seq: 40, timestamp: '2023-12-31T23:59:59.000Z' },
           ],
           hasMore: false,
         });
 
-      const { result } = renderHook(
-        () => useInfiniteMessages({ sessionId: 'session-123', limit: 2 }),
-        { wrapper: createWrapper() }
-      );
+      const { result } = await renderHook(
+              () => useInfiniteMessages({ sessionId: 'session-123', limit: 2 }),
+              { wrapper: createWrapper() }
+            );
 
       await waitFor(() => {
         expect(result.current.isLoading).toBe(false);
       });
 
-      act(() => {
-        result.current.fetchNextPage();
-      });
+      await act(() => {
+                result.current.fetchNextPage();
+              });
 
       await waitFor(() => {
         expect(result.current.isFetchingNextPage).toBe(false);
@@ -201,7 +201,8 @@ describe('useMessages', () => {
       );
       expect(mockGet).toHaveBeenNthCalledWith(
         2,
-        '/sessions/session-123/messages?limit=2&before=2024-01-01T00%3A00%3A00.000Z'
+        // work-k5fk.4 (review F3): the cursor is the oldest visible message's seq, not its instant
+        '/sessions/session-123/messages?limit=2&beforeSeq=41'
       );
     });
   });
@@ -215,10 +216,10 @@ describe('useMessages', () => {
         trend: 'stable',
       });
 
-      const { result } = renderHook(
-        () => useEmotionalHistory({ sessionId: 'session-123' }),
-        { wrapper: createWrapper() }
-      );
+      const { result } = await renderHook(
+              () => useEmotionalHistory({ sessionId: 'session-123' }),
+              { wrapper: createWrapper() }
+            );
 
       await waitFor(() => {
         expect(result.current.isSuccess).toBe(true);
@@ -236,10 +237,10 @@ describe('useMessages', () => {
         trend: 'none',
       });
 
-      const { result } = renderHook(
-        () => useEmotionalHistory({ sessionId: 'session-123', stage: Stage.WITNESS }),
-        { wrapper: createWrapper() }
-      );
+      const { result } = await renderHook(
+              () => useEmotionalHistory({ sessionId: 'session-123', stage: Stage.WITNESS }),
+              { wrapper: createWrapper() }
+            );
 
       await waitFor(() => {
         expect(result.current.isSuccess).toBe(true);
@@ -257,9 +258,9 @@ describe('useMessages', () => {
         supportType: null,
       });
 
-      const { result } = renderHook(() => useRecordEmotion(), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => useRecordEmotion(), {
+              wrapper: createWrapper(),
+            });
 
       const mutationPromise = result.current.mutateAsync({
         sessionId: 'session-123',
@@ -287,9 +288,9 @@ describe('useMessages', () => {
         supportType: EmotionalSupportType.BREATHING_EXERCISE,
       });
 
-      const { result } = renderHook(() => useRecordEmotion(), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => useRecordEmotion(), {
+              wrapper: createWrapper(),
+            });
 
       const mutationPromise = result.current.mutateAsync({
         sessionId: 'session-123',
@@ -313,9 +314,9 @@ describe('useMessages', () => {
         postExerciseCheckIn: false,
       });
 
-      const { result } = renderHook(() => useCompleteExercise(), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => useCompleteExercise(), {
+              wrapper: createWrapper(),
+            });
 
       const mutationPromise = result.current.mutateAsync({
         sessionId: 'session-123',

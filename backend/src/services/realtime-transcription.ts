@@ -28,6 +28,7 @@ import WebSocket from 'ws';
 import { Server, IncomingMessage } from 'http';
 import { Socket } from 'net';
 import { logger } from '../lib/logger';
+import { errorClass } from '../types/turn-trace';
 
 const CLERK_SECRET_KEY = process.env.CLERK_SECRET_KEY;
 const ASSEMBLYAI_API_KEY = process.env.ASSEMBLYAI_API_KEY;
@@ -38,6 +39,16 @@ const ASSEMBLYAI_WS_BASE = 'wss://streaming.assemblyai.com/v3/ws';
 const MIN_CHUNK_SIZE = 1600;
 const AUTH_TIMEOUT_MS = 5000;
 
+/**
+ * Largest frame accepted from a client; a larger one closes the socket with 1009 (work-3f6g).
+ * `ws` defaults to 100 MiB, which let any unauthenticated client make the server buffer that much.
+ * The largest legitimate frame is one audio chunk: AssemblyAI streaming takes at most 1000 ms per
+ * chunk, which is 32,000 bytes of 16 kHz 16-bit mono PCM, 42,668 bytes as base64 in
+ * `{"audio_data":"…"}`. The auth frame is a Clerk session JWT (a few KB). 64 KiB leaves about 50%
+ * headroom over the audio frame.
+ */
+export const REALTIME_MAX_PAYLOAD_BYTES = 64 * 1024;
+
 // WebSocket connection rate limit: 5 upgrades per 60s per user
 const WS_RATE_WINDOW_MS = 60_000;
 const WS_RATE_MAX = 5;
@@ -46,7 +57,7 @@ const wsConnectionTimestamps = new Map<string, number[]>();
 function isWsRateLimited(userId: string): boolean {
   const now = Date.now();
   const timestamps = wsConnectionTimestamps.get(userId) || [];
-  const recent = timestamps.filter((t) => now - t < WS_RATE_WINDOW_MS);
+  const recent = timestamps.filter(t => now - t < WS_RATE_WINDOW_MS);
   if (recent.length >= WS_RATE_MAX) {
     wsConnectionTimestamps.set(userId, recent);
     return true;
@@ -61,7 +72,7 @@ function isWsRateLimited(userId: string): boolean {
  * Call this from server.ts after creating the HTTP server.
  */
 export function attachRealtimeWebSocket(server: Server): void {
-  const wss = new WebSocket.Server({ noServer: true });
+  const wss = new WebSocket.Server({ noServer: true, maxPayload: REALTIME_MAX_PAYLOAD_BYTES });
 
   server.on('upgrade', (request: IncomingMessage, socket, head: Buffer) => {
     const url = new URL(request.url || '', `http://${request.headers.host}`);
@@ -80,6 +91,13 @@ export function attachRealtimeWebSocket(server: Server): void {
 
   wss.on('connection', (clientWs: WebSocket, request: IncomingMessage) => {
     logger.info('[Realtime] Client connected, awaiting auth');
+
+    // A protocol error from the client (oversized frame, bad opcode, unmasked frame...) is emitted
+    // as 'error' on this socket, and ws then closes it with the matching code (1009, 1002...).
+    // Without a listener the 'error' event is thrown and takes the whole API process down.
+    clientWs.on('error', (error: Error & { code?: string }) => {
+      logger.warn('[Realtime] Client socket error:', error.code ?? error.name);
+    });
 
     const authTimeout = setTimeout(() => {
       logger.warn('[Realtime] Auth timeout — no auth message within 5s');
@@ -167,10 +185,7 @@ export function attachRealtimeWebSocket(server: Server): void {
         'min_end_of_turn_silence_when_confident',
         url.searchParams.get('minEndOfTurnSilenceWhenConfident') || '1500',
       );
-      wsUrl.searchParams.append(
-        'max_turn_silence',
-        url.searchParams.get('maxTurnSilence') || '3000',
-      );
+      wsUrl.searchParams.append('max_turn_silence', url.searchParams.get('maxTurnSilence') || '3000');
       wsUrl.searchParams.append('max_turn_duration', '15000');
       wsUrl.searchParams.append('end_of_turn_silence_threshold', '800');
 
@@ -207,12 +222,14 @@ export function attachRealtimeWebSocket(server: Server): void {
                 if (isNewContent) {
                   lastTranscriptByTurn.set(turnOrder, message.transcript);
 
-                  clientWs.send(JSON.stringify({
-                    message_type: message.end_of_turn ? 'FinalTranscript' : 'PartialTranscript',
-                    text: message.transcript,
-                    confidence: message.confidence,
-                    turnOrder,
-                  }));
+                  clientWs.send(
+                    JSON.stringify({
+                      message_type: message.end_of_turn ? 'FinalTranscript' : 'PartialTranscript',
+                      text: message.transcript,
+                      confidence: message.confidence,
+                      turnOrder,
+                    }),
+                  );
 
                   // Prevent memory growth — keep only last 5 turns
                   if (message.end_of_turn && lastTranscriptByTurn.size > 5) {
@@ -229,7 +246,8 @@ export function attachRealtimeWebSocket(server: Server): void {
               break;
           }
         } catch (error) {
-          logger.error('[Realtime] Error parsing AssemblyAI message:', error);
+          // The class only (AR3-1): a JSON.parse message quotes the frame, which carries the transcript.
+          logger.error('[Realtime] Error parsing AssemblyAI message', { error: errorClass(error) });
         }
       });
 
@@ -261,6 +279,7 @@ export function attachRealtimeWebSocket(server: Server): void {
         }
       });
 
+      // eslint-disable-next-line no-inner-declarations -- hoisted: the message handler above calls it
       function bufferAndForward(chunk: Buffer): void {
         audioBuffer.push(chunk);
         audioBufferSize += chunk.length;
@@ -289,13 +308,14 @@ export function attachRealtimeWebSocket(server: Server): void {
           assemblyAiWs = null;
         }
       });
-
     } catch (error) {
       logger.error('[Realtime] Failed to initialize:', error);
-      clientWs.send(JSON.stringify({
-        type: 'error',
-        data: 'Failed to initialize transcription: ' + (error instanceof Error ? error.message : 'Unknown error'),
-      }));
+      clientWs.send(
+        JSON.stringify({
+          type: 'error',
+          data: 'Failed to initialize transcription: ' + (error instanceof Error ? error.message : 'Unknown error'),
+        }),
+      );
     }
   }
 }

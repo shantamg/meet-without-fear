@@ -5,6 +5,7 @@
  */
 
 import { z } from 'zod';
+import { isOneLineName, ONE_LINE_NAME_MESSAGE } from '../utils/person-name';
 
 // ============================================================================
 // User Schema
@@ -37,9 +38,19 @@ export type GetMeResponseInput = z.infer<typeof getMeResponseSchema>;
 // ============================================================================
 
 export const updateProfileRequestSchema = z.object({
-  name: z.string().min(1, 'Name is required').max(100, 'Name too long').optional(),
-  firstName: z.string().min(1, 'First name is required').max(50, 'First name too long').optional(),
-  lastName: z.string().max(50, 'Last name too long').optional(),
+  name: z
+    .string()
+    .min(1, 'Name is required')
+    .max(100, 'Name too long')
+    .refine(isOneLineName, ONE_LINE_NAME_MESSAGE)
+    .optional(),
+  firstName: z
+    .string()
+    .min(1, 'First name is required')
+    .max(50, 'First name too long')
+    .refine(isOneLineName, ONE_LINE_NAME_MESSAGE)
+    .optional(),
+  lastName: z.string().max(50, 'Last name too long').refine(isOneLineName, ONE_LINE_NAME_MESSAGE).optional(),
 });
 
 export type UpdateProfileRequestInput = z.infer<typeof updateProfileRequestSchema>;
@@ -53,7 +64,8 @@ export const updateProfileResponseSchema = z.object({
 // ============================================================================
 
 export const updatePushTokenRequestSchema = z.object({
-  pushToken: z.string().min(1, 'Push token is required'),
+  // 512: user_device.push_token's bound (work-k5fk.9, review r1 F7)
+  pushToken: z.string().min(1, 'Push token is required').max(512, 'Push token too long'),
   platform: z.enum(['ios', 'android']),
 });
 
@@ -68,6 +80,8 @@ export const updatePushTokenResponseSchema = z.object({
 // ============================================================================
 
 export const ablyTokenResponseSchema = z.object({
+  // E2E servers without an Ably key: realtime is off and no token is given
+  realtimeDisabled: z.boolean().optional(),
   // Preferred: actual token (JWT) - avoids extra round-trip to Ably servers
   token: z
     .object({

@@ -32,6 +32,13 @@ export interface GetNeedsResponse {
   synthesizedAt: string | null;
   extracting?: boolean; // True if AI extraction is currently in progress
   isDirty?: boolean; // True if content changed since synthesis
+  /**
+   * When the caller shared their needs (earliest live need_share of theirs),
+   * null before they share. This is the per-participant "I shared" fact: the
+   * `needs_shared` milestone is session-scoped and is reached by everyone only
+   * once ALL have shared (ruling R33), so it cannot say "I shared, waiting".
+   */
+  sharedAt: string | null;
 }
 
 // ============================================================================
@@ -78,8 +85,28 @@ export interface AddNeedResponse {
 // Consent to Share Needs
 // ============================================================================
 
+/** One need's text as the partner reads it: an AI rewrite of the owner's need (M7). */
+export interface SharedNeedTextDTO {
+  needId: string;
+  sharedText: string;
+}
+
+/**
+ * POST /sessions/:id/needs/share-preview (M7): the text each live need would be shared as, for its owner to read
+ * before sharing. Writes nothing.
+ */
+export interface PreviewNeedsShareResponse {
+  needs: SharedNeedTextDTO[];
+}
+
 export interface ConsentShareNeedsRequest {
   needIds: string[];
+  /**
+   * The previewed text of every need in `needIds`, as the owner was shown it (M7): what the partner reads. Refused
+   * (400) when it does not cover exactly `needIds` or a text carries the need's private wording; the app previews
+   * again. Required (AR1-6): a request without it is refused (400) and nothing is shared.
+   */
+  sharedTexts: SharedNeedTextDTO[];
 }
 
 export interface ConsentShareNeedsResponse {
@@ -87,6 +114,8 @@ export interface ConsentShareNeedsResponse {
   sharedAt: string;
   waitingForPartner: boolean;
   needsRevealReady?: boolean;
+  /** The text shared for each need, as the partner reads it (M7). */
+  sharedNeeds?: SharedNeedTextDTO[];
 }
 
 // ============================================================================
@@ -100,7 +129,7 @@ export interface CapturedNeedInput {
   evidence: string[];
 }
 
-export interface CapturedSingleNeedInput extends CapturedNeedInput {}
+export type CapturedSingleNeedInput = CapturedNeedInput;
 
 export interface CaptureNeedsRequest {
   needs: CapturedNeedInput[];
@@ -201,6 +230,8 @@ export interface NeedsComparisonNeedDTO {
   category: NeedCategory;
   need: string;
   confirmed: boolean;
+  /** On the caller's own needs: the text the partner reads for this need (M7). */
+  sharedText?: string;
 }
 
 export interface GetNeedsComparisonResponse {

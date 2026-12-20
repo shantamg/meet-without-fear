@@ -29,8 +29,12 @@ import {
   waitForReconcilerComplete,
   expectNeedsComparisonFromApi,
   expectNeedsSummaryFromApi,
+  shareNeedsAsPreviewed,
   waitForNeedsReveal,
   waitForStage,
+  draftAndShareStage4Proposal,
+  submitAndShareStage4Selections,
+  closeStage4WithSharedAgreement,
 } from '../helpers/test-utils';
 
 test.use(devices['iPhone 12']);
@@ -195,14 +199,14 @@ test.describe('Live AI Full Partner Journey: Stages 0-4', () => {
     const invitationTurns = await sendAndWaitForPanel(
       harness.userAPage,
       USER_A_STAGE_0_MESSAGES,
-      'invitation-draft-panel',
+      'topic-proposal-use-button', // two-step Stage 0 (mobile #310) replaced the invitation draft panel
       USER_A_STAGE_0_MESSAGES.length,
       AI_RESPONSE_TIMEOUT
     );
     console.log(`${elapsed()} Invitation panel appeared after ${invitationTurns} message(s)`);
 
     await confirmInvitationTopicAndContinue(harness.userAPage, AI_RESPONSE_TIMEOUT);
-    await expect(harness.userAPage.getByTestId('invitation-draft-panel')).not.toBeVisible({ timeout: 10000 });
+    await expect(harness.userAPage.getByTestId('invitation-ready-modal')).not.toBeVisible({ timeout: 10000 });
     console.log(`${elapsed()} Invitation confirmed — User B can now join`);
 
     // ==========================================
@@ -418,12 +422,12 @@ test.describe('Live AI Full Partner Journey: Stages 0-4', () => {
     if (needsA.length > 0) {
       const needIdsA = needsA.map((n: { id: string }) => n.id);
       await apiA.post(`${API_BASE_URL}/api/sessions/${harness.sessionId}/needs/confirm`, { needIds: needIdsA });
-      await apiA.post(`${API_BASE_URL}/api/sessions/${harness.sessionId}/needs/consent`, { needIds: needIdsA });
+      await shareNeedsAsPreviewed(apiA, API_BASE_URL, harness.sessionId, needIdsA, 'User A');
     }
     if (needsB.length > 0) {
       const needIdsB = needsB.map((n: { id: string }) => n.id);
       await apiB.post(`${API_BASE_URL}/api/sessions/${harness.sessionId}/needs/confirm`, { needIds: needIdsB });
-      await apiB.post(`${API_BASE_URL}/api/sessions/${harness.sessionId}/needs/consent`, { needIds: needIdsB });
+      await shareNeedsAsPreviewed(apiB, API_BASE_URL, harness.sessionId, needIdsB, 'User B');
     }
     console.log(`${elapsed()} Needs confirmed + consented (A: ${needsA.length}, B: ${needsB.length})`);
 
@@ -452,23 +456,23 @@ test.describe('Live AI Full Partner Journey: Stages 0-4', () => {
     // === STAGE 4: STRATEGIES + AGREEMENT ===
     // ==========================================
 
-    await apiA.post(`${API_BASE_URL}/api/sessions/${harness.sessionId}/strategies`, {
+    // H3 (work-3q76): POST /strategies is retired. Each proposal is its creator's private draft from the sub-chat's
+    // "Use this version" until its card's Share; the partner sees none of them before that.
+    await draftAndShareStage4Proposal(apiA, API_BASE_URL, harness.sessionId, 'User A first strategy', {
       description: 'Have a 10-minute phone-free conversation at dinner each day',
       needsAddressed: ['Connection', 'Recognition'],
-    });
-    await apiA.post(`${API_BASE_URL}/api/sessions/${harness.sessionId}/strategies`, {
+    }, apiB);
+    await draftAndShareStage4Proposal(apiA, API_BASE_URL, harness.sessionId, 'User A second strategy', {
       description: 'Use a pause signal when conversations get heated',
       needsAddressed: ['Safety', 'Connection'],
-    });
-    await apiB.post(`${API_BASE_URL}/api/sessions/${harness.sessionId}/strategies`, {
+    }, apiB);
+    await draftAndShareStage4Proposal(apiB, API_BASE_URL, harness.sessionId, 'User B strategy', {
       description: 'Say one specific thing I appreciate each morning',
       needsAddressed: ['Recognition'],
-    });
+    }, apiA);
 
-    const strategiesResponse = await apiA.get(`${API_BASE_URL}/api/sessions/${harness.sessionId}/strategies`);
-    const strategiesData = await strategiesResponse.json();
-    const strategies = strategiesData.data?.strategies || [];
-    expect(strategies.length).toBe(3);
+    const stage4State = await (await apiA.get(`${API_BASE_URL}/api/sessions/${harness.sessionId}/stage4`)).json();
+    expect(stage4State.data?.inventory?.sharedProposals?.length).toBe(3);
 
     await Promise.all([harness.userAPage.reload(), harness.userBPage.reload()]);
     await Promise.all([
@@ -478,48 +482,18 @@ test.describe('Live AI Full Partner Journey: Stages 0-4', () => {
     await handleMoodCheck(harness.userAPage);
     await handleMoodCheck(harness.userBPage);
 
-    await Promise.all([
-      apiA.post(`${API_BASE_URL}/api/sessions/${harness.sessionId}/strategies/ready`),
-      apiB.post(`${API_BASE_URL}/api/sessions/${harness.sessionId}/strategies/ready`),
-    ]);
-
-    const [s1, s2, s3] = strategies;
-    await apiA.post(`${API_BASE_URL}/api/sessions/${harness.sessionId}/strategies/rank`, {
-      rankedIds: [s1.id, s2.id, s3.id],
-    });
-    const rankBResponse = await apiB.post(`${API_BASE_URL}/api/sessions/${harness.sessionId}/strategies/rank`, {
-      rankedIds: [s1.id, s3.id, s2.id],
-    });
-    const rankBData = await rankBResponse.json();
-    expect(rankBData.data?.canReveal).toBe(true);
-
-    const overlapResponse = await apiA.get(`${API_BASE_URL}/api/sessions/${harness.sessionId}/strategies/overlap`);
-    const overlapData = await overlapResponse.json();
-    const overlapStrategies = overlapData.data?.overlap || [];
-    expect(overlapStrategies.length).toBeGreaterThanOrEqual(1);
-    console.log(`${elapsed()} Strategy overlap: ${overlapStrategies.length} strategies`);
-
-    const followUpDate = new Date();
-    followUpDate.setDate(followUpDate.getDate() + 7);
-
-    const agreementResponse = await apiA.post(`${API_BASE_URL}/api/sessions/${harness.sessionId}/agreements`, {
-      strategyId: overlapStrategies[0].id,
-      description: overlapStrategies[0].description,
-      type: 'MICRO_EXPERIMENT',
-      followUpDate: followUpDate.toISOString(),
-    });
-    const agreementData = await agreementResponse.json();
-    const agreementId = agreementData.data?.agreement?.id;
-    expect(agreementId, 'Agreement creation did not return an id').toBeTruthy();
-
-    const confirmResponse = await apiB.post(
-      `${API_BASE_URL}/api/sessions/${harness.sessionId}/agreements/${agreementId}/confirm`,
-      { confirmed: true }
-    );
-    const confirmData = await confirmResponse.json();
-    // The API returns `sessionCanResolve`, not `sessionComplete` — that field
-    // name is stale in two-browser-full-flow.spec.ts too (asserts undefined).
-    expect(confirmData.data?.sessionCanResolve).toBe(true);
+    // Redesigned Stage 4 (work-k5fk.35 C6): the ranking routes (/strategies/ready, /rank,
+    // /overlap) are gone. Each partner takes a WILLING stance on the proposals and shares
+    // (private until both have shared); mutual WILLING closes as a shared agreement, as in
+    // two-browser-full-flow.spec.ts.
+    await submitAndShareStage4Selections(apiA, API_BASE_URL, harness.sessionId, 'User A');
+    await submitAndShareStage4Selections(apiB, API_BASE_URL, harness.sessionId, 'User B');
+    const closeData = await closeStage4WithSharedAgreement(apiA, API_BASE_URL, harness.sessionId, 'User A');
+    expect(closeData.data.closed).toBe(true);
+    expect(closeData.data.outcome.kind).toBe('SHARED_AGREEMENT');
+    expect(closeData.data.outcome.agreements.length).toBeGreaterThanOrEqual(1);
+    const finalB = await (await apiB.get(`${API_BASE_URL}/api/sessions/${harness.sessionId}/stage4`)).json();
+    expect(finalB.data?.outcome?.kind, 'User B sees the closed shared agreement').toBe('SHARED_AGREEMENT');
     console.log(`${elapsed()} === SESSION COMPLETE ===`);
 
     // Final diagnostic screenshots (no toHaveScreenshot — chat varies between runs).

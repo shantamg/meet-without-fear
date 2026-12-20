@@ -13,9 +13,6 @@ import {
   saveEmpathyDraftRequestSchema,
   consentToShareRequestSchema,
   confirmNeedsRequestSchema,
-  proposeStrategyRequestSchema,
-  rankStrategiesRequestSchema,
-  confirmAgreementRequestSchema,
 } from '../stages';
 import { Stage, StageStatus } from '../../enums';
 
@@ -203,95 +200,31 @@ describe('Stage 2: consentToShareRequestSchema', () => {
     expect(result.success).toBe(true);
   });
 
-  it('accepts consent false', () => {
+  it('rejects consent false: declining is not a submission (FN-1)', () => {
     const result = consentToShareRequestSchema.safeParse({ consent: false });
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(false);
   });
 });
 
 describe('Stage 3: confirmNeedsRequestSchema', () => {
   it('accepts valid needs confirmation', () => {
     const result = confirmNeedsRequestSchema.safeParse({
-      needIds: ['clxxxxxxxxxxxxxxxxxx123'],
+      needIds: ['0190f3a2-6c1e-7b4d-9a8e-3f2b1c0d4e51'],
     });
     expect(result.success).toBe(true);
   });
 
   it('accepts with adjustments', () => {
     const result = confirmNeedsRequestSchema.safeParse({
-      needIds: ['clxxxxxxxxxxxxxxxxxx123'],
+      needIds: ['0190f3a2-6c1e-7b4d-9a8e-3f2b1c0d4e51'],
       adjustments: [
         {
-          needId: 'clxxxxxxxxxxxxxxxxxx123',
+          needId: '0190f3a2-6c1e-7b4d-9a8e-3f2b1c0d4e51',
           confirmed: true,
           correction: 'Minor adjustment',
         },
       ],
     });
-    expect(result.success).toBe(true);
-  });
-});
-
-describe('Stage 4: proposeStrategyRequestSchema', () => {
-  it('accepts valid strategy', () => {
-    const result = proposeStrategyRequestSchema.safeParse({
-      description: 'We will try a weekly check-in session',
-      needsAddressed: ['need-1'],
-    });
-    expect(result.success).toBe(true);
-  });
-
-  it('accepts with optional fields', () => {
-    const result = proposeStrategyRequestSchema.safeParse({
-      description: 'We will try a weekly check-in session',
-      needsAddressed: ['need-1', 'need-2'],
-      duration: '1 month trial',
-      measureOfSuccess: 'Both feel more connected',
-    });
-    expect(result.success).toBe(true);
-  });
-
-  it('rejects description under 10 chars', () => {
-    const result = proposeStrategyRequestSchema.safeParse({
-      description: 'Too short',
-      needsAddressed: ['need-1'],
-    });
-    expect(result.success).toBe(false);
-  });
-
-  it('rejects empty needsAddressed', () => {
-    const result = proposeStrategyRequestSchema.safeParse({
-      description: 'A valid description for our strategy',
-      needsAddressed: [],
-    });
-    expect(result.success).toBe(false);
-  });
-});
-
-describe('Stage 4: rankStrategiesRequestSchema', () => {
-  it('accepts valid rankings', () => {
-    const result = rankStrategiesRequestSchema.safeParse({
-      rankedIds: ['clxxxxxxxxxxxxxxxxxx123'],
-    });
-    expect(result.success).toBe(true);
-  });
-
-  it('rejects empty rankings', () => {
-    const result = rankStrategiesRequestSchema.safeParse({
-      rankedIds: [],
-    });
-    expect(result.success).toBe(false);
-  });
-});
-
-describe('Stage 4: confirmAgreementRequestSchema', () => {
-  it('accepts confirmed true', () => {
-    const result = confirmAgreementRequestSchema.safeParse({ confirmed: true });
-    expect(result.success).toBe(true);
-  });
-
-  it('accepts confirmed false', () => {
-    const result = confirmAgreementRequestSchema.safeParse({ confirmed: false });
     expect(result.success).toBe(true);
   });
 });

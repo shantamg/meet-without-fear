@@ -8,9 +8,9 @@
 
 import { getHaikuJson } from '../lib/bedrock';
 import { logger } from '../lib/logger';
-import { withHaikuCircuitBreaker, HAIKU_TIMEOUT_MS } from '../utils/circuit-breaker';
+import { withHaikuCircuitBreaker } from '../utils/circuit-breaker';
 import type { MemoryDetectionResult, MemoryCategory } from 'shared';
-import { BrainActivityCallType } from '@prisma/client';
+import { BrainCallType as BrainActivityCallType } from '../generated/prisma/client';
 
 // ============================================================================
 // Types
@@ -183,9 +183,7 @@ export async function detectMemoryIntent(
   }
 
   const contextInfo = recentMessages ? ` with ${recentMessages.length} recent messages for context` : '';
-  logger.info(
-    `${logPrefix} Starting detection for message (${message.length} chars)${contextInfo}: "${message.substring(0, 100)}${message.length > 100 ? '...' : ''}"`,
-  );
+  logger.info(`${logPrefix} Starting detection for message (${message.length} chars)${contextInfo}`);
 
   const systemPrompt = `You are a memory detection assistant in a therapy/mediation context. 
 ONLY detect EXPLICIT memory requests where the user DIRECTLY asks you to remember something using words like "remember", "always", "from now on", "going forward".
@@ -213,16 +211,15 @@ Output only valid JSON with no markdown formatting or extra text.`;
         systemPrompt,
         messages: [{ role: 'user', content: userPrompt }],
         maxTokens: 512,
-        ...(context === 'inner-thoughts'
-          ? { innerWorkSessionId: sessionId }
-          : { sessionId }),
+        ...(context === 'inner-thoughts' ? { innerWorkSessionId: sessionId } : { sessionId }),
         turnId: effectiveTurnId,
         operation: 'memory-detection',
         callType: BrainActivityCallType.MEMORY_DETECTION,
+        ownContent: true, // R40: the caller's own content only
       });
     },
     null, // Fallback to null if timeout/failure
-    'memory-detection'
+    'memory-detection',
   );
 
   if (!response) {
@@ -230,20 +227,19 @@ Output only valid JSON with no markdown formatting or extra text.`;
     return fallbackResult;
   }
 
-  logger.info(`${logPrefix} Haiku raw response:`, JSON.stringify(response, null, 2));
-
   // Validate and normalize the response
   const result = normalizeDetectionResult(response);
 
   logger.info(`${logPrefix} Detection result:`, {
     hasMemoryIntent: result.hasMemoryIntent,
     suggestionCount: result.suggestions.length,
+    // Never the text: the suggestion and the topic are drawn from the user's message (CLAUDE.md).
     suggestions: result.suggestions.map(s => ({
       category: s.category,
-      content: s.suggestedContent,
+      contentLength: s.suggestedContent.length,
       confidence: s.confidence,
     })),
-    topicContext: result.topicContext,
+    topicContextLength: result.topicContext?.length ?? 0,
   });
 
   return result;

@@ -3,11 +3,30 @@ title: Prisma Schema
 sidebar_position: 1
 description: Core Vessel Architecture tables plus pointers to the rest of the Prisma schema (Inner Work, reconciler, memory, needs/people, telemetry).
 slug: /backend/data-model/prisma-schema
-updated: "2026-05-23"
+updated: "2026-10-10"
 ---
 # Prisma Schema
 
 This page documents the **core Vessel Architecture tables** (Users, Relationships, Sessions, UserVessel, SharedVessel, and their direct children) plus notable cross-cutting conventions. For subsystems that live alongside the core — Inner Work, memory, reconciler, needs/people catalogs, telemetry, and pre-session messages — the authoritative source is `backend/prisma/schema.prisma`. Key subsystems summarized near the bottom of this page.
+
+**Identifiers.** Every primary key is a UUIDv7 in a native `uuid` column, minted by the database
+(`@default(dbgenerated("uuidv7()")) @db.Uuid`, PostgreSQL 18's built-in `uuidv7()`), so writers
+other than Prisma get ids for free and ids sort in creation order. Every foreign-key column and id
+array (`rankedIds`, `entryIds`, ...) is `@db.Uuid` too. The models below abbreviate foreign keys as
+plain `String`. `Need.id` is the exception: an `Int` catalogue key. Ids were cuids until migration
+`cuid_to_uuidv7`, which rewrote every existing id and reference.
+
+**Target shape (phoenix/target-shape).** The 47-table target schema is hand-written SQL
+(`backend/scripts/target-shape/tables.sql`; spec `schema-target-2026-10.md`), and
+`schema.prisma` mirrors it by hand. SQL domains are invisible to Prisma, which sees the base
+type: `uuid7` columns are `String @db.Uuid`, `ts_ms` columns (every timestamp: `timestamptz(3)`,
+milliseconds, so a JS `Date` round-trips exactly) are `DateTime @db.Timestamptz(3)`, `intensity`
+columns are `Int`, and `ciphertext` (every app-encrypted text column, `enc:v1:…`) columns are
+plain `String`. Closed sets are enums on both sides (e.g. `GuidanceType`, `ProposalRevisionReason`,
+`ReminderCadence`, `WellbeingFeature`, `MessageDedupeKey`). No column stores a digest of message
+content: work-fdc1 dropped `message.content_hash` (and the `sha256_hex` domain); the once-only
+facilitator lines carry `message.dedupe_key` instead.
+The decisions are logged in `type-review-2026-11.md`.
 
 ## Schema Overview
 
@@ -33,7 +52,7 @@ erDiagram
 
 ```prisma
 model User {
-  id                      String    @id @default(cuid())
+  id                      String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
   clerkId                 String?   @unique // Clerk authentication user ID
   email                   String    @unique
   name                    String?   // Full name (computed from firstName + lastName)
@@ -68,7 +87,7 @@ model User {
 
 ```prisma
 model Relationship {
-  id        String   @id @default(cuid())
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -78,7 +97,7 @@ model Relationship {
 }
 
 model RelationshipMember {
-  id             String       @id @default(cuid())
+  id             String       @id @default(dbgenerated("uuidv7()")) @db.Uuid
   relationship   Relationship @relation(fields: [relationshipId], references: [id])
   relationshipId String
   user           User         @relation(fields: [userId], references: [id])
@@ -94,7 +113,7 @@ model RelationshipMember {
 
 ```prisma
 model Session {
-  id             String        @id @default(cuid())
+  id             String        @id @default(dbgenerated("uuidv7()")) @db.Uuid
   relationship   Relationship  @relation(fields: [relationshipId], references: [id])
   relationshipId String
   status         SessionStatus @default(CREATED)
@@ -159,7 +178,7 @@ const sharedStage = Math.min(
 
 ```prisma
 model UserVessel {
-  id        String   @id @default(cuid())
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   user      User     @relation(fields: [userId], references: [id])
   userId    String
   session   Session  @relation(fields: [sessionId], references: [id])
@@ -185,7 +204,7 @@ model UserVessel {
   // === Session Read State ===
   lastViewedAt         DateTime?  // When user last opened this session's chat
   lastSeenChatItemId   String?    // ID of last chat item seen (for "new messages" line)
-  lastViewedShareTabAt DateTime?  // When user last viewed the Share/Partner tab
+  lastViewedShareTabAt DateTime?  // Viewed instant for received shared frames ("Context from X"), set by POST /sessions/:id/shared-context-viewed (name predates the Share tab removal; work-2doq)
   lastActiveAt         DateTime?  // When user last actively did something (presence indicator)
   archivedAt           DateTime?  // When user removed session from their conversation list
 
@@ -201,7 +220,7 @@ model UserVessel {
 
 ```prisma
 model UserEvent {
-  id            String     @id @default(cuid())
+  id            String     @id @default(dbgenerated("uuidv7()")) @db.Uuid
   vessel        UserVessel @relation(fields: [vesselId], references: [id])
   vesselId      String
   description   String     @db.Text
@@ -229,7 +248,7 @@ enum Attribution {
 
 ```prisma
 model EmotionalReading {
-  id        String     @id @default(cuid())
+  id        String     @id @default(dbgenerated("uuidv7()")) @db.Uuid
   vessel    UserVessel @relation(fields: [vesselId], references: [id])
   vesselId  String
   intensity Int        // 1-10 scale
@@ -245,7 +264,7 @@ model EmotionalReading {
 
 ```prisma
 model IdentifiedNeed {
-  id                 String           @id @default(cuid())
+  id                 String           @id @default(dbgenerated("uuidv7()")) @db.Uuid
   vessel             UserVessel       @relation(fields: [vesselId], references: [id], onDelete: Cascade)
   vesselId           String
   need               String           // From universal needs taxonomy
@@ -286,7 +305,7 @@ enum NeedCategory {
 
 ```prisma
 model Boundary {
-  id            String     @id @default(cuid())
+  id            String     @id @default(dbgenerated("uuidv7()")) @db.Uuid
   vessel        UserVessel @relation(fields: [vesselId], references: [id])
   vesselId      String
   description   String     @db.Text
@@ -303,7 +322,7 @@ model Boundary {
 
 ```prisma
 model SharedVessel {
-  id        String   @id @default(cuid())
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   session   Session  @relation(fields: [sessionId], references: [id])
   sessionId String   @unique
   createdAt DateTime @default(now())
@@ -320,7 +339,7 @@ model SharedVessel {
 
 ```prisma
 model ConsentedContent {
-  id                 String       @id @default(cuid())
+  id                 String       @id @default(dbgenerated("uuidv7()")) @db.Uuid
   sharedVessel       SharedVessel @relation(fields: [sharedVesselId], references: [id])
   sharedVesselId     String
   sourceUser         User         @relation(fields: [sourceUserId], references: [id])
@@ -344,7 +363,7 @@ model ConsentedContent {
 
 ```prisma
 model CommonGround {
-  id             String       @id @default(cuid())
+  id             String       @id @default(dbgenerated("uuidv7()")) @db.Uuid
   sharedVessel   SharedVessel @relation(fields: [sharedVesselId], references: [id])
   sharedVesselId String
   need           String
@@ -361,7 +380,7 @@ model CommonGround {
 
 ```prisma
 model Agreement {
-  id             String          @id @default(cuid())
+  id             String          @id @default(dbgenerated("uuidv7()")) @db.Uuid
   sharedVessel   SharedVessel    @relation(fields: [sharedVesselId], references: [id])
   sharedVesselId String
   description    String          @db.Text
@@ -399,7 +418,7 @@ enum AgreementStatus {
 
 ```prisma
 model ConsentRecord {
-  id           String        @id @default(cuid())
+  id           String        @id @default(dbgenerated("uuidv7()")) @db.Uuid
   user         User          @relation(fields: [userId], references: [id])
   userId       String
   session      Session?      @relation(fields: [sessionId], references: [id])
@@ -445,7 +464,7 @@ enum ConsentDecision {
 
 ```prisma
 model StageProgress {
-  id        String   @id @default(cuid())
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   session   Session  @relation(fields: [sessionId], references: [id])
   sessionId String
   user      User     @relation(fields: [userId], references: [id])
@@ -477,7 +496,7 @@ enum StageStatus {
 
 // Emotional regulation exercises (Emotional Barometer)
 model EmotionalExerciseCompletion {
-  id        String     @id @default(cuid())
+  id        String     @id @default(dbgenerated("uuidv7()")) @db.Uuid
   session   Session    @relation(fields: [sessionId], references: [id])
   sessionId String
   user      User       @relation(fields: [userId], references: [id])
@@ -533,7 +552,7 @@ if (progress.isSynthesisDirty) {
 
 ```prisma
 model Message {
-  id             String         @id @default(cuid())
+  id             String         @id @default(dbgenerated("uuidv7()")) @db.Uuid
   session        Session        @relation(fields: [sessionId], references: [id])
   sessionId      String
   sender         User?          @relation(fields: [senderId], references: [id])
@@ -564,7 +583,7 @@ model Message {
 
 ```prisma
 model EmpathyDraft {
-  id        String   @id @default(cuid())
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   session   Session  @relation(fields: [sessionId], references: [id])
   sessionId String
   user      User     @relation(fields: [userId], references: [id])
@@ -585,7 +604,7 @@ model EmpathyDraft {
 
 ```prisma
 model EmpathyAttempt {
-  id          String        @id @default(cuid())
+  id          String        @id @default(dbgenerated("uuidv7()")) @db.Uuid
   draft       EmpathyDraft  @relation(fields: [draftId], references: [id])
   draftId     String
   session     Session       @relation(fields: [sessionId], references: [id])
@@ -607,7 +626,7 @@ model EmpathyAttempt {
 
 ```prisma
 model EmpathyValidation {
-  id           String         @id @default(cuid())
+  id           String         @id @default(dbgenerated("uuidv7()")) @db.Uuid
   attempt      EmpathyAttempt @relation(fields: [attemptId], references: [id])
   attemptId    String
   session      Session        @relation(fields: [sessionId], references: [id])
@@ -629,7 +648,7 @@ Drafts used by the Stage 2 "Not quite yet" Feedback Coach before the final valid
 
 ```prisma
 model ValidationFeedbackDraft {
-  id        String   @id @default(cuid())
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   session   Session  @relation(fields: [sessionId], references: [id])
   sessionId String
   user      User     @relation(fields: [userId], references: [id])
@@ -652,7 +671,7 @@ model ValidationFeedbackDraft {
 
 ```prisma
 model StrategyProposal {
-  id          String   @id @default(cuid())
+  id          String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   session     Session  @relation(fields: [sessionId], references: [id])
   sessionId   String
   createdBy   User?    @relation(fields: [createdByUserId], references: [id])
@@ -707,7 +726,7 @@ Tracks each user's willingness decision on a proposal.
 
 ```prisma
 model Stage4ProposalSelection {
-  id         String   @id @default(cuid())
+  id         String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   proposal   StrategyProposal @relation(fields: [proposalId], references: [id])
   proposalId String
   session    Session  @relation(fields: [sessionId], references: [id])
@@ -732,7 +751,7 @@ Audit trail for all proposal changes.
 
 ```prisma
 model Stage4ProposalRevision {
-  id           String   @id @default(cuid())
+  id           String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   proposal     StrategyProposal @relation(fields: [proposalId], references: [id])
   proposalId   String
   sessionId    String
@@ -752,7 +771,7 @@ Tracks which identified needs are addressed by proposals.
 
 ```prisma
 model Stage4NeedCoverage {
-  id                  String   @id @default(cuid())
+  id                  String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   session             Session  @relation(fields: [sessionId], references: [id])
   sessionId           String
   needId              String?
@@ -772,7 +791,7 @@ Records the final outcome of Stage 4.
 
 ```prisma
 model Stage4Closure {
-  id                   String   @id @default(cuid())
+  id                   String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   session              Session  @relation(fields: [sessionId], references: [id])
   sessionId            String   @unique
   kind                 Stage4ClosureKind
@@ -806,7 +825,7 @@ Used by the legacy ranking flow only. Not consulted by the redesigned willingnes
 
 ```prisma
 model StrategyRanking {
-  id          String   @id @default(cuid())
+  id          String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   session     Session  @relation(fields: [sessionId], references: [id])
   sessionId   String
   user        User     @relation(fields: [userId], references: [id])
@@ -855,7 +874,7 @@ Post-resolution check-in and re-entry models. Created when Stage 4 closes with a
 
 ```prisma
 model TendingEntry {
-  id             String             @id @default(cuid())
+  id             String             @id @default(dbgenerated("uuidv7()")) @db.Uuid
   session        Session            @relation(fields: [sessionId], references: [id])
   sessionId      String
   agreement      Agreement?         @relation(fields: [agreementId], references: [id])
@@ -908,7 +927,7 @@ One response per entry/user (enforced by upsert in the service).
 
 ```prisma
 model TendingResponse {
-  id             String          @id @default(cuid())
+  id             String          @id @default(dbgenerated("uuidv7()")) @db.Uuid
   tendingEntry   TendingEntry    @relation(fields: [tendingEntryId], references: [id], onDelete: Cascade)
   tendingEntryId String
   user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -942,7 +961,7 @@ Tracks per-entry resolution when `ContinueChoice = PARTIAL_CLOSURE`.
 
 ```prisma
 model TendingResponsePartialClosure {
-  id               String          @id @default(cuid())
+  id               String          @id @default(dbgenerated("uuidv7()")) @db.Uuid
   tendingResponse  TendingResponse @relation(fields: [tendingResponseId], references: [id])
   tendingResponseId String
   tendingEntry     TendingEntry    @relation(fields: [tendingEntryId], references: [id])
@@ -965,7 +984,7 @@ Structured three-orientation check-in submitted by a user at the end of a tendin
 
 ```prisma
 model TendingCheckin {
-  id                  String                    @id @default(cuid())
+  id                  String                    @id @default(dbgenerated("uuidv7()")) @db.Uuid
   session             Session                   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   sessionId           String
   user                User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -997,7 +1016,7 @@ Coordinates a simultaneous check-in across both partners. Created when a user su
 
 ```prisma
 model TendingCoordinationCycle {
-  id                 String                    @id @default(cuid())
+  id                 String                    @id @default(dbgenerated("uuidv7()")) @db.Uuid
   session            Session                   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   sessionId          String
   createdBy          User                      @relation(fields: [createdByUserId], references: [id], onDelete: Cascade)
@@ -1034,7 +1053,7 @@ Per-entry follow-through assessment recorded during a structured check-in. One r
 
 ```prisma
 model TendingEntryOutcome {
-  id                  String                     @id @default(cuid())
+  id                  String                     @id @default(dbgenerated("uuidv7()")) @db.Uuid
   checkin             TendingCheckin             @relation(fields: [checkinId], references: [id], onDelete: Cascade)
   checkinId           String
   tendingEntry        TendingEntry               @relation(fields: [tendingEntryId], references: [id], onDelete: Cascade)
@@ -1090,7 +1109,7 @@ Per-need resolution assessment recorded during a structured check-in.
 
 ```prisma
 model TendingNeedOutcome {
-  id               String                      @id @default(cuid())
+  id               String                      @id @default(dbgenerated("uuidv7()")) @db.Uuid
   checkin          TendingCheckin              @relation(fields: [checkinId], references: [id], onDelete: Cascade)
   checkinId        String
   session          Session                     @relation(fields: [sessionId], references: [id], onDelete: Cascade)
@@ -1124,7 +1143,7 @@ A reminder scheduled for a user about a tending entry. Created during a check-in
 
 ```prisma
 model TendingReminder {
-  id             String               @id @default(cuid())
+  id             String               @id @default(dbgenerated("uuidv7()")) @db.Uuid
   session        Session              @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   sessionId      String
   checkin        TendingCheckin?      @relation(fields: [checkinId], references: [id], onDelete: SetNull)
@@ -1159,7 +1178,7 @@ Records a modification to a commitment (text, cadence, scope, or success criteri
 
 ```prisma
 model TendingAdjustment {
-  id                     String               @id @default(cuid())
+  id                     String               @id @default(dbgenerated("uuidv7()")) @db.Uuid
   session                Session              @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   sessionId              String
   checkin                TendingCheckin       @relation(fields: [checkinId], references: [id], onDelete: Cascade)
@@ -1190,7 +1209,7 @@ A reflection note written between tending check-ins. Can optionally be carried f
 
 ```prisma
 model TendingBetweenPeriodNote {
-  id                        String          @id @default(cuid())
+  id                        String          @id @default(dbgenerated("uuidv7()")) @db.Uuid
   session                   Session         @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   sessionId                 String
   user                      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1232,7 +1251,7 @@ Guided AI sub-conversations anchored to proposal refinement, needs brainstorming
 
 ```prisma
 model Stage4SubChat {
-  id         String             @id @default(cuid())
+  id         String             @id @default(dbgenerated("uuidv7()")) @db.Uuid
   session    Session            @relation(fields: [sessionId], references: [id])
   sessionId  String
   user       User               @relation(fields: [userId], references: [id])
@@ -1247,7 +1266,7 @@ model Stage4SubChat {
 }
 
 model Stage4SubChatMessage {
-  id         String      @id @default(cuid())
+  id         String      @id @default(dbgenerated("uuidv7()")) @db.Uuid
   subChat    Stage4SubChat @relation(fields: [subChatId], references: [id])
   subChatId  String
   role       MessageRole
@@ -1296,7 +1315,7 @@ Anonymized micro-experiment suggestions for Stage 4. See [Stage 4 Global Library
 
 ```prisma
 model GlobalLibraryItem {
-  id          String   @id @default(cuid())
+  id          String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
   title       String
   description String   @db.Text
   category    String   // e.g., "communication", "quality-time", "conflict-resolution"
@@ -1340,45 +1359,13 @@ This means:
 
 See [Architecture: Access Control Boundary](../overview/architecture.md#access-control-boundary) for the current implementation model.
 
-## pgvector Configuration
+## Vector search (off)
 
-### Current state (embeddings disabled)
-
-The `pgvector` extension is **not currently enabled** on the live database. In the schema:
-
-- `datasource db` keeps `extensions = [vector]` commented out.
-- All `embedding` / `contentEmbedding` fields on `UserEvent`, `PreSessionMessage`, `GlobalLibraryItem`, `GratitudeEntry`, etc. are either commented out or typed with `Unsupported("vector(1024)")?` — placeholders for the day pgvector is turned on.
-- Retrieval today is SQL-only (keyword/category filters, JOINs on consent). See [Prompting architecture](../prompting-architecture.md) and [Retrieval contracts](../state-machine/retrieval-contracts.md) for how context is assembled without vector search.
-
-### Enabling Vector Search (future)
-
-When pgvector is re-enabled:
-
-```sql
--- Enable the pgvector extension
-CREATE EXTENSION IF NOT EXISTS vector;
-
--- Create index for similarity search on user events
-CREATE INDEX user_event_embedding_idx ON "UserEvent"
-USING ivfflat (embedding vector_cosine_ops)
-WITH (lists = 100);
-
--- Create index for message embeddings
-CREATE INDEX message_embedding_idx ON "Message"
-USING ivfflat (embedding vector_cosine_ops)
-WITH (lists = 100);
-```
-
-### Similarity Search Example (future)
-
-```sql
--- Find similar past events for a user (Stage 1 context)
-SELECT id, description, 1 - (embedding <=> $1) as similarity
-FROM "UserEvent"
-WHERE "vesselId" = $2
-ORDER BY embedding <=> $1
-LIMIT 5;
-```
+The schema has no `vector` column and creates no extension, so pgvector is not required. The three
+`vector(1024)` columns of the old schema were dropped: embeddings are largely invertible and would sit
+outside field encryption. Every embedding writer stores nothing and every search returns an empty list
+(`backend/src/services/embedding.ts`). `schema.prisma` keeps `extensions = [vector]` commented out.
+A rebuild (an encrypted per-row embedding compared in the application) is deferred.
 
 ## Data Access Patterns
 

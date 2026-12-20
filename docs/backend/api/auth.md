@@ -27,7 +27,11 @@ import { clerkMiddleware, requireAuth } from '@clerk/express';
 app.use(clerkMiddleware());
 app.use('/api/v1', requireAuth(), apiRouter);
 ```
-3) **User provisioning**: The auth middleware (`backend/src/middleware/auth.ts`) finds or creates a local `User` row keyed by the Clerk user ID on every authenticated request, copying profile fields (email, firstName/lastName) from the Clerk session. The implementation uses `findUnique` + conditional `update`/`create` (with a P2002 fallback for concurrent-create races) rather than `upsert`, to avoid PostgreSQL deadlocks under concurrent requests. Controllers downstream of the middleware (including `GET /auth/me`) assume the User row already exists and only read from it.
+3) **User provisioning**: A sign-in is a row of `user_identity (provider, subject)` (work-k5fk.1; provider `clerk`, subject = the Clerk user id), pointing at exactly one human `user`. The request role `mwf_app` holds no privilege on that table; the auth middleware (`backend/src/middleware/auth.ts`) resolves the subject on every authenticated request through `mwf_auth`'s `app.resolve_user('clerk', sub)` (`AUTH_DATABASE_URL`; fast path, no Clerk API call) and then reads the `user` row by id as the app. On the first request for an unseen subject it fetches the Clerk user and creates the row and its identity in one call to `app.create_user` (also `mwf_auth`). Controllers downstream of the middleware (including `GET /auth/me`) assume the row already exists and only read from it. First-login rules (work-jv9y, ported by work-bp5m), enforced regardless of Clerk dashboard settings:
+   - The row's email is the Clerk user's **primary** address (`primaryEmailAddressId`), and only if its `verification.status` is exactly `verified`, stored in canonical form (`canonicalEmail`; `user.email` is the canonical `email` domain and UNIQUE, so a case or whitespace variant is the same value). Otherwise the request is refused with **403 `EMAIL_NOT_VERIFIED`** and no row is created (there is no placeholder email).
+   - `app.create_user` resolves a unique violation in exactly one way: the **same identity** was created by a concurrent first login, so it returns that user. If the email instead belongs to another account (with another identity, or none), it raises SQLSTATE **`MWF01`** (the holder's id as its DETAIL, for the log only; never the email) and the middleware answers **409 `ACCOUNT_LINK_CONFLICT`**; nothing is touched and a `warn` log `auth.identity_conflict` records `existingUserId` and `incomingClerkUserId` (no email or name). If the holder vanished in between (a tombstone frees its address), the insert is retried once; a second collision with no holder (for example the subject's identity kept on a hand-scrubbed tombstone, `user_identity_pkey`) is not that case: the unique violation is rethrown and answered as a plain **409 `CONFLICT`** with `details.constraint` (work-k5fk.13; `auth.target.test.ts`), never `ACCOUNT_LINK_CONFLICT`.
+   - A verified email the database's `email` domain refuses (its length, format or shape CHECKs: `23514`, or `23502`) is **403 `EMAIL_NOT_ACCEPTED`**; no row is created and a `warn` log `auth.email_not_accepted` records `incomingClerkUserId`, the SQLSTATE and the constraint's name (no email). Mobile shows its account-problem screen (work-k5fk.34, platform L3). Re-linking such an account (e.g. a returning user who recreated their Clerk account) is a manual support action (runbook: work-e6z9). Owner decisions: the 409 revealing that the address has an account is acceptable (the caller has proven ownership of it), and `auth.identity_conflict` stays at `warn` (not Sentry).
+   - No request can write an email or attach an identity: `mwf_app` has no INSERT on `user` and UPDATE only on its names (`first_name`, `last_name`, `updated_at`). Account deletion deletes the user's identities with the tombstone (`app.anonymize_user_account`), so a later sign-in with the same subject is a new first login.
 4) **Token characteristics**: Tokens are Clerk session JWTs; no backend refresh endpoint is needed. Expiration/rotation is managed by Clerk.
 
 The only backend-issued tokens are for Ably (`/auth/ably-token`) which require a valid Clerk session token on the request.
@@ -119,6 +123,44 @@ interface UpdatePushTokenResponse {
 }
 ```
 
+A push token names one install, so it belongs to one account: registering it takes it from any other account that
+held it (`app.claim_push_token`; M17, work-vvcv). The account last signed in on a phone gets that phone's pushes.
+Registering the same token again keeps its holder and records the new sign-in and `last_seen_at`.
+
+**Bound to the sign-in (owner decision 2026-12-14, work-vvcv).** Registration records the Clerk session id (`sid`)
+of the verified token that made the request, from the server's request context, never from the body, and stamps
+`last_seen_at`. Before each push the server uses a token only if:
+
+- `last_seen_at` is within 90 days (`PUSH_TOKEN_MAX_AGE_DAYS`, `backend/src/services/push-session-gate.ts`), and
+- Clerk still reports that sign-in as `active` (`clerkClient.sessions.getSession`, answer cached 5 minutes). A
+  lookup that has not answered within 2 seconds (`CLERK_LOOKUP_TIMEOUT_MS`) is a failed lookup (next paragraph).
+
+A sign-in Clerk reports as ended (ended, expired, removed, revoked, replaced, abandoned, or not found) gets no push,
+and its token is cleared, in one statement that matches the token and that sign-in id (AR2-6): if the owner signed in
+again on the phone and re-registered the token meanwhile, the row now holds the new sign-in and is left alone. A `pending` sign-in gets no push and keeps its token. If Clerk cannot be reached, an answer
+up to 1 hour old is used; with none, nothing is sent, and the server logs only a count. A token registered without a
+sign-in id (before this change, or by the e2e bypass) is used only under the e2e bypass. The app re-registers its
+token on each sign-in, which refreshes both.
+
+A push never holds the response of the request that caused it (AR2-7): `notifyPartner`,
+`notifyPartnerWithFallback` (`backend/src/services/realtime.ts`) and `deliverAddressedInvitation`
+(`invitation-delivery.ts`) publish their realtime event, then start the push without awaiting it. The one exception
+is the internal test push (`POST /auth/test-push-notification`, one allow-listed account), which waits 10 seconds by
+design and answers with the send's result.
+
+## Unregister Push Token
+
+```
+DELETE /api/v1/auth/push-token
+```
+
+Body (optional): `{ pushToken: string }` — this install's token. With it, that token is cleared from the caller's
+devices; without it, every token of the caller is cleared (the older single-token sign-out). Only the caller's own
+rows: a token another account has registered since is theirs and stays. Response: `{ registered: false }` (always).
+Clearing goes through `app.release_push_tokens`; `mwf_app` has no write grant on the token columns (AR1-13). A body
+value that is not a well-formed token clears nothing.
+Call it before signing out, so the signed-out account stops receiving pushes on this phone.
+
 ---
 
 ## Ably Token
@@ -152,8 +194,9 @@ Token capability always includes a private notification channel for the user. Se
 ```json
 {
   "meetwithoutfear:user:<userId>": ["subscribe"],
-  "meetwithoutfear:session:sess_abc123": ["subscribe", "publish"],
-  "meetwithoutfear:session:sess_abc123:presence": ["presence"]
+  "meetwithoutfear:session:sess_abc123": ["subscribe"],
+  "meetwithoutfear:presence:sess_abc123": ["subscribe", "presence"],
+  "meetwithoutfear:typing:sess_abc123": ["subscribe", "publish"]
 }
 ```
 
@@ -165,7 +208,6 @@ Users with no relevant sessions still receive a valid token scoped to just the u
 
 Not fully documented above; see `backend/src/routes/auth.ts` for the complete list:
 
-- `DELETE /api/v1/auth/push-token` — unregister device for push notifications.
 - `PATCH /api/v1/auth/biometric` — update biometric preference (iOS Touch ID / Face ID opt-in stored server-side for cross-device consistency). When enabling, the server stamps `biometricEnrolledAt = new Date()`; when disabling, it clears it to `null`.
 - `PATCH /api/v1/auth/me/mood` — set the user's default mood intensity.
 - `GET` / `PUT /api/v1/auth/me/memory-preferences` — read / replace the memory-detection preferences (retention and surfacing toggles).

@@ -91,9 +91,22 @@ describe('json-extractor', () => {
     // Error case
     it('throws on completely unparseable response', () => {
       expect(() => extractJsonFromResponse('just some random text')).toThrow(
-        'Failed to extract JSON from LLM response'
+        'Failed to extract JSON from LLM response',
       );
     });
+  });
+
+  // AR3-1 (review round 3): the error names the reply's length only, never its text (it is logged, and reaches Sentry).
+  it('a failure names the length of the reply, not its text', () => {
+    const reply = 'I am scared to go home and I have not told anyone';
+    expect(() => extractJsonFromResponse(reply)).toThrow(
+      `Failed to extract JSON from LLM response (${reply.length} chars)`,
+    );
+    try {
+      extractJsonFromResponse(reply);
+    } catch (error) {
+      expect((error as Error).message).not.toMatch(/scared|anyone/);
+    }
   });
 
   describe('extractJsonSafe', () => {

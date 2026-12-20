@@ -98,8 +98,7 @@ export const streamMetadataFixtures = {
   },
   stage2EmpathyDraft: {
     offerReadyToShare: true,
-    proposedEmpathyStatement:
-      'I imagine you felt alone with the planning and wanted me to notice.',
+    proposedEmpathyStatement: 'I imagine you felt alone with the planning and wanted me to notice.',
   },
   stage3ProposedNeed: {
     proposedNeed: {
@@ -128,9 +127,8 @@ export const streamMetadataFixtures = {
     stage4Capture: {
       appliedOperationCount: 1,
       skippedOperationCount: 0,
-      selectionCaptured: false,
-      closureSignalCaptured: false,
       confidence: 0.9,
+      closureSuggested: false,
     },
   },
 } as const satisfies Record<string, StreamMetadata>;

@@ -17,13 +17,14 @@ export type { User, AuthContextValue } from './useAuth';
 // ============================================================================
 
 export {
-  useInvitationLink,
   usePendingInvitation,
   getPendingInvitation,
+  storePendingInvitation,
   clearPendingInvitation,
   createInvitationLink,
   useInvitationDetails,
   type InvitationStatus,
+  type PendingInvitation,
   type InvitationDetails,
   type InvitationErrorType,
   type UseInvitationDetailsState,
@@ -117,6 +118,7 @@ export {
   // Stage 2: Empathy
   useEmpathyDraft,
   useSaveEmpathyDraft,
+  useDeleteEmpathyDraft,
   useConsentToShareEmpathy,
   usePartnerEmpathy,
   useValidateEmpathy,
@@ -127,16 +129,15 @@ export {
   useConsentShareNeeds,
   // Stage 4: Strategies
   useStrategies,
-  useProposeStrategy,
-  useRequestStrategySuggestions,
-  useMarkReadyToRank,
-  useSubmitRankings,
-  useStrategiesReveal,
   useStage4State,
   useSubmitStage4ProposalSelection,
   useSubmitStage4Selections,
   useShareStage4Selections,
-  useUnshareStage4Selections,
+  useShareStage4Proposal,
+  useStage4ClosureSuggestion,
+  useRemoveStage4Proposal,
+  useRestoreStage4Proposal,
+  stage4ProposalWriteMutationKey,
   useCloseStage4,
   useTendingEntries,
   useTendingHistory,
@@ -146,8 +147,6 @@ export {
   useCreateTendingReentry,
   // Agreements
   useAgreements,
-  useCreateAgreement,
-  useConfirmAgreement,
   useResolveSession,
   // Stage 4 Sub-chat (Phase 3)
   useOpenStage4SubChat,

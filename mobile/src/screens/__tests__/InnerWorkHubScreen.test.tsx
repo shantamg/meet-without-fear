@@ -41,8 +41,10 @@ const session: InnerWorkSessionSummaryDTO = {
   theme: 'Repair',
   summary: 'Thinking through what happened last night.',
   messageCount: 4,
-  createdAt: '2026-05-10T10:00:00.000Z',
-  updatedAt: '2026-05-10T10:10:00.000Z',
+  // Local wall-clock times: the hub renders the local date, so a fixed UTC instant
+  // read "May 11" east of UTC+13:50.
+  createdAt: new Date(2026, 4, 10, 10, 0).toISOString(),
+  updatedAt: new Date(2026, 4, 10, 10, 10).toISOString(),
   linkedPartnerSessionId: null,
 };
 
@@ -57,22 +59,22 @@ describe('InnerWorkHubScreen', () => {
     });
   });
 
-  it('starts a new session directly from the hub', () => {
+  it('starts a new session directly from the hub', async () => {
     const onStartNewSession = jest.fn();
 
-    render(<InnerWorkHubScreen onStartNewSession={onStartNewSession} />);
+    await render(<InnerWorkHubScreen onStartNewSession={onStartNewSession} />);
 
-    fireEvent.press(screen.getByLabelText('Start new Inner Thoughts session'));
+    await fireEvent.press(screen.getByLabelText('Start new Inner Thoughts session'));
 
     expect(onStartNewSession).toHaveBeenCalledTimes(1);
   });
 
-  it('opens a selected session directly from the hub list', () => {
+  it('opens a selected session directly from the hub list', async () => {
     const onOpenSession = jest.fn();
 
-    render(<InnerWorkHubScreen onOpenSession={onOpenSession} />);
+    await render(<InnerWorkHubScreen onOpenSession={onOpenSession} />);
 
-    fireEvent.press(screen.getByText('May 10, 2026'));
+    await fireEvent.press(screen.getByText('May 10, 2026'));
 
     expect(onOpenSession).toHaveBeenCalledWith('inner-session-1');
   });

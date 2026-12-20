@@ -1,0 +1,2027 @@
+{
+  "scenario": "session-read",
+  "stage": "FEEL_HEARD_B",
+  "steps": [
+    {
+      "label": "messages as ada@e2e.test",
+      "status": 200,
+      "body": {
+        "data": {
+          "hasMore": false,
+          "messages": [
+            {
+              "content": "Hi, I'm having issues with my partner.",
+              "id": "<message:1>",
+              "refiningNeedId": null,
+              "role": "USER",
+              "senderId": "<user:ada>",
+              "sessionId": "<session:main>",
+              "stage": 0,
+              "timestamp": "<ts:1>"
+            },
+            {
+              "content": "I'm glad you reached out. Tell me more about what's happening.",
+              "id": "<message:2>",
+              "refiningNeedId": null,
+              "role": "AI",
+              "senderId": null,
+              "sessionId": "<session:main>",
+              "stage": 0,
+              "timestamp": "<ts:2>"
+            },
+            {
+              "content": "We argue about household chores constantly.",
+              "id": "<message:3>",
+              "refiningNeedId": null,
+              "role": "USER",
+              "senderId": "<user:ada>",
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:3>"
+            },
+            {
+              "content": "That sounds frustrating. Would you like to invite your partner?",
+              "id": "<message:4>",
+              "refiningNeedId": null,
+              "role": "AI",
+              "senderId": null,
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:4>"
+            },
+            {
+              "content": "Yes, I sent the invitation.",
+              "id": "<message:5>",
+              "refiningNeedId": null,
+              "role": "USER",
+              "senderId": "<user:ada>",
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:5>"
+            },
+            {
+              "content": "Great. Let's continue exploring your perspective while we wait.",
+              "id": "<message:6>",
+              "refiningNeedId": null,
+              "role": "AI",
+              "senderId": null,
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:6>"
+            },
+            {
+              "content": "I feel like I do most of the work and they don't notice.",
+              "id": "<message:7>",
+              "refiningNeedId": null,
+              "role": "USER",
+              "senderId": "<user:ada>",
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:7>"
+            },
+            {
+              "content": "I hear you. Do you feel like I understand what you've been experiencing?",
+              "id": "<message:8>",
+              "refiningNeedId": null,
+              "role": "AI",
+              "senderId": null,
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:8>"
+            },
+            {
+              "content": "Yes, I feel heard now.",
+              "id": "<message:9>",
+              "refiningNeedId": null,
+              "role": "USER",
+              "senderId": "<user:ada>",
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:9>"
+            },
+            {
+              "content": "I'm glad. Now let's build some empathy for your partner's perspective.",
+              "id": "<message:10>",
+              "refiningNeedId": null,
+              "role": "AI",
+              "senderId": null,
+              "sessionId": "<session:main>",
+              "stage": 2,
+              "timestamp": "<ts:10>"
+            },
+            {
+              "content": "I think they're stressed from work too.",
+              "id": "<message:11>",
+              "refiningNeedId": null,
+              "role": "USER",
+              "senderId": "<user:ada>",
+              "sessionId": "<session:main>",
+              "stage": 2,
+              "timestamp": "<ts:11>"
+            },
+            {
+              "content": "That's a thoughtful observation. Here's an empathy statement you could share...",
+              "id": "<message:12>",
+              "refiningNeedId": null,
+              "role": "AI",
+              "senderId": null,
+              "sessionId": "<session:main>",
+              "stage": 2,
+              "timestamp": "<ts:12>"
+            },
+            {
+              "content": "I understand you might be feeling stressed from work. I want us to support each other better.",
+              "id": "<message:13>",
+              "refiningNeedId": null,
+              "role": "EMPATHY_STATEMENT",
+              "senderId": "<user:ada>",
+              "sessionId": "<session:main>",
+              "stage": 2,
+              "timestamp": "<ts:13>"
+            }
+          ]
+        },
+        "success": true
+      },
+      "changes": [],
+      "changesAtResponse": [],
+      "settled": true,
+      "trace": {
+        "complete": true,
+        "connections": "<unasserted: pool high-water mark — pg.Pool opens connections on demand under concurrent queries, so this is scheduling, not a property of the work; refused on every step by driver.ts; see the step declaration>",
+        "transactions": 6,
+        "statements": 6,
+        "byKind": {
+          "INSERT": 3,
+          "SELECT": 3
+        },
+        "rowsRead": {
+          "Message": 13,
+          "Relationship": 2,
+          "RelationshipMember": 2,
+          "Session": 2
+        },
+        "shapes": [
+          {
+            "occurrences": 3,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "INSERT": 1
+            },
+            "statements": [
+              {
+                "kind": "INSERT",
+                "protocol": "extended",
+                "relations": [
+                  "User"
+                ],
+                "topRows": 1,
+                "rowsRead": {},
+                "planNodes": [
+                  "Insert",
+                  "Result"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Message"
+                ],
+                "topRows": 13,
+                "rowsRead": {
+                  "Message": 13
+                },
+                "planNodes": [
+                  "Limit",
+                  "Index Scan Backward"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 2,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Relationship",
+                  "RelationshipMember",
+                  "Session"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "Relationship": 1,
+                  "RelationshipMember": 1,
+                  "Session": 1
+                },
+                "planNodes": [
+                  "Limit",
+                  "Nested Loop",
+                  "Nested Loop",
+                  "Index Scan",
+                  "Index Only Scan",
+                  "Index Only Scan"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "label": "session state as ada@e2e.test",
+      "status": 200,
+      "body": {
+        "data": {
+          "compact": {
+            "canAdvance": true,
+            "isFirstSession": true,
+            "mySigned": true,
+            "mySignedAt": null,
+            "partnerSigned": true,
+            "partnerSignedAt": null
+          },
+          "invitation": {
+            "acceptedAt": "<ts:16>",
+            "createdAt": "<ts:16>",
+            "expiresAt": "<ts:18>",
+            "id": "<invitation:main>",
+            "invitedBy": {
+              "id": "<user:ada>",
+              "name": null
+            },
+            "isInviter": true,
+            "messageConfirmed": true,
+            "messageConfirmedAt": "<ts:16>",
+            "sessionId": "<session:main>",
+            "status": "ACCEPTED",
+            "topicFrame": null,
+            "topicFrameConfirmedAt": null
+          },
+          "messages": {
+            "hasMore": false,
+            "messages": [
+              {
+                "content": "Hi, I'm having issues with my partner.",
+                "id": "<message:1>",
+                "role": "USER",
+                "senderId": "<user:ada>",
+                "sessionId": "<session:main>",
+                "stage": 0,
+                "timestamp": "<ts:1>"
+              },
+              {
+                "content": "I'm glad you reached out. Tell me more about what's happening.",
+                "id": "<message:2>",
+                "role": "AI",
+                "senderId": null,
+                "sessionId": "<session:main>",
+                "stage": 0,
+                "timestamp": "<ts:2>"
+              },
+              {
+                "content": "We argue about household chores constantly.",
+                "id": "<message:3>",
+                "role": "USER",
+                "senderId": "<user:ada>",
+                "sessionId": "<session:main>",
+                "stage": 1,
+                "timestamp": "<ts:3>"
+              },
+              {
+                "content": "That sounds frustrating. Would you like to invite your partner?",
+                "id": "<message:4>",
+                "role": "AI",
+                "senderId": null,
+                "sessionId": "<session:main>",
+                "stage": 1,
+                "timestamp": "<ts:4>"
+              },
+              {
+                "content": "Yes, I sent the invitation.",
+                "id": "<message:5>",
+                "role": "USER",
+                "senderId": "<user:ada>",
+                "sessionId": "<session:main>",
+                "stage": 1,
+                "timestamp": "<ts:5>"
+              },
+              {
+                "content": "Great. Let's continue exploring your perspective while we wait.",
+                "id": "<message:6>",
+                "role": "AI",
+                "senderId": null,
+                "sessionId": "<session:main>",
+                "stage": 1,
+                "timestamp": "<ts:6>"
+              },
+              {
+                "content": "I feel like I do most of the work and they don't notice.",
+                "id": "<message:7>",
+                "role": "USER",
+                "senderId": "<user:ada>",
+                "sessionId": "<session:main>",
+                "stage": 1,
+                "timestamp": "<ts:7>"
+              },
+              {
+                "content": "I hear you. Do you feel like I understand what you've been experiencing?",
+                "id": "<message:8>",
+                "role": "AI",
+                "senderId": null,
+                "sessionId": "<session:main>",
+                "stage": 1,
+                "timestamp": "<ts:8>"
+              },
+              {
+                "content": "Yes, I feel heard now.",
+                "id": "<message:9>",
+                "role": "USER",
+                "senderId": "<user:ada>",
+                "sessionId": "<session:main>",
+                "stage": 1,
+                "timestamp": "<ts:9>"
+              },
+              {
+                "content": "I'm glad. Now let's build some empathy for your partner's perspective.",
+                "id": "<message:10>",
+                "role": "AI",
+                "senderId": null,
+                "sessionId": "<session:main>",
+                "stage": 2,
+                "timestamp": "<ts:10>"
+              },
+              {
+                "content": "I think they're stressed from work too.",
+                "id": "<message:11>",
+                "role": "USER",
+                "senderId": "<user:ada>",
+                "sessionId": "<session:main>",
+                "stage": 2,
+                "timestamp": "<ts:11>"
+              },
+              {
+                "content": "That's a thoughtful observation. Here's an empathy statement you could share...",
+                "id": "<message:12>",
+                "role": "AI",
+                "senderId": null,
+                "sessionId": "<session:main>",
+                "stage": 2,
+                "timestamp": "<ts:12>"
+              },
+              {
+                "content": "I understand you might be feeling stressed from work. I want us to support each other better.",
+                "id": "<message:13>",
+                "role": "EMPATHY_STATEMENT",
+                "senderId": "<user:ada>",
+                "sessionId": "<session:main>",
+                "stage": 2,
+                "timestamp": "<ts:14>"
+              }
+            ]
+          },
+          "progress": {
+            "canAdvance": false,
+            "milestones": {
+              "feelHeardConfirmedAt": "<ts:13>",
+              "witnessStartedAt": "<ts:7>"
+            },
+            "myProgress": {
+              "completedAt": null,
+              "gatesSatisfied": {},
+              "stage": 2,
+              "startedAt": "<ts:13>",
+              "status": "IN_PROGRESS"
+            },
+            "partnerProgress": {
+              "completedAt": null,
+              "stage": 2,
+              "startedAt": "<ts:17>",
+              "status": "IN_PROGRESS"
+            },
+            "sessionId": "<session:main>"
+          },
+          "session": {
+            "createdAt": "<ts:15>",
+            "currentStage": 2,
+            "id": "<session:main>",
+            "lastSeenChatItemId": null,
+            "lastViewedAt": null,
+            "myProgress": {
+              "stage": 2,
+              "status": "IN_PROGRESS"
+            },
+            "partner": {
+              "id": "<user:bob>",
+              "name": "Bob Ross",
+              "nickname": "Bob Ross"
+            },
+            "partnerLastActiveAt": "<ts:17>",
+            "partnerLastViewedAt": null,
+            "relationshipId": "<relationship:main>",
+            "resolvedAt": null,
+            "sourceInnerThoughts": null,
+            "stageStatus": "IN_PROGRESS",
+            "status": "ACTIVE"
+          }
+        },
+        "success": true
+      },
+      "changes": [],
+      "changesAtResponse": [],
+      "settled": true,
+      "trace": {
+        "complete": true,
+        "connections": "<unasserted: pool high-water mark — pg.Pool opens connections on demand under concurrent queries, so this is scheduling, not a property of the work; refused on every step by driver.ts; see the step declaration>",
+        "transactions": 21,
+        "statements": 21,
+        "byKind": {
+          "INSERT": 3,
+          "SELECT": 18
+        },
+        "rowsRead": {
+          "InnerWorkSession": 0,
+          "Invitation": 1,
+          "Message": 14,
+          "Relationship": 4,
+          "RelationshipMember": 6,
+          "Session": 3,
+          "StageProgress": 9,
+          "User": 3,
+          "UserVessel": 2
+        },
+        "shapes": [
+          {
+            "occurrences": 3,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "INSERT": 1
+            },
+            "statements": [
+              {
+                "kind": "INSERT",
+                "protocol": "extended",
+                "relations": [
+                  "User"
+                ],
+                "topRows": 1,
+                "rowsRead": {},
+                "planNodes": [
+                  "Insert",
+                  "Result"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "InnerWorkSession"
+                ],
+                "topRows": 0,
+                "rowsRead": {
+                  "InnerWorkSession": 0
+                },
+                "planNodes": [
+                  "Limit",
+                  "Index Scan Backward"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Invitation"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "Invitation": 1
+                },
+                "planNodes": [
+                  "Limit",
+                  "Sort",
+                  "Bitmap Heap Scan",
+                  "Bitmap Index Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Message"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "Message": 1
+                },
+                "planNodes": [
+                  "Limit",
+                  "Index Scan Backward"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Message"
+                ],
+                "topRows": 13,
+                "rowsRead": {
+                  "Message": 13
+                },
+                "planNodes": [
+                  "Limit",
+                  "Index Scan Backward"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 2,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Relationship",
+                  "RelationshipMember",
+                  "Session"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "Relationship": 1,
+                  "RelationshipMember": 1,
+                  "Session": 1
+                },
+                "planNodes": [
+                  "Limit",
+                  "Nested Loop",
+                  "Nested Loop",
+                  "Index Scan",
+                  "Index Only Scan",
+                  "Index Only Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 2,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Relationship"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "Relationship": 1
+                },
+                "planNodes": [
+                  "Index Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 2,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "RelationshipMember"
+                ],
+                "topRows": 2,
+                "rowsRead": {
+                  "RelationshipMember": 2
+                },
+                "planNodes": [
+                  "Bitmap Heap Scan",
+                  "Bitmap Index Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Session"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "Session": 0
+                },
+                "planNodes": [
+                  "Aggregate",
+                  "Bitmap Heap Scan",
+                  "Bitmap Index Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Session"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "Session": 1
+                },
+                "planNodes": [
+                  "Limit",
+                  "Index Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "StageProgress"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "StageProgress": 3
+                },
+                "planNodes": [
+                  "Limit",
+                  "Sort",
+                  "Index Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "StageProgress"
+                ],
+                "topRows": 6,
+                "rowsRead": {
+                  "StageProgress": 6
+                },
+                "planNodes": [
+                  "Bitmap Heap Scan",
+                  "Bitmap Index Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "User"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "User": 1
+                },
+                "planNodes": [
+                  "Limit",
+                  "Index Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "User"
+                ],
+                "topRows": 2,
+                "rowsRead": {
+                  "User": 2
+                },
+                "planNodes": [
+                  "Bitmap Heap Scan",
+                  "Bitmap Index Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 2,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "UserVessel"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "UserVessel": 1
+                },
+                "planNodes": [
+                  "Limit",
+                  "Index Scan"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "label": "messages page of 5 as ada@e2e.test",
+      "status": 200,
+      "body": {
+        "data": {
+          "hasMore": true,
+          "messages": [
+            {
+              "content": "Yes, I feel heard now.",
+              "id": "<message:9>",
+              "refiningNeedId": null,
+              "role": "USER",
+              "senderId": "<user:ada>",
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:1>"
+            },
+            {
+              "content": "I'm glad. Now let's build some empathy for your partner's perspective.",
+              "id": "<message:10>",
+              "refiningNeedId": null,
+              "role": "AI",
+              "senderId": null,
+              "sessionId": "<session:main>",
+              "stage": 2,
+              "timestamp": "<ts:2>"
+            },
+            {
+              "content": "I think they're stressed from work too.",
+              "id": "<message:11>",
+              "refiningNeedId": null,
+              "role": "USER",
+              "senderId": "<user:ada>",
+              "sessionId": "<session:main>",
+              "stage": 2,
+              "timestamp": "<ts:3>"
+            },
+            {
+              "content": "That's a thoughtful observation. Here's an empathy statement you could share...",
+              "id": "<message:12>",
+              "refiningNeedId": null,
+              "role": "AI",
+              "senderId": null,
+              "sessionId": "<session:main>",
+              "stage": 2,
+              "timestamp": "<ts:4>"
+            },
+            {
+              "content": "I understand you might be feeling stressed from work. I want us to support each other better.",
+              "id": "<message:13>",
+              "refiningNeedId": null,
+              "role": "EMPATHY_STATEMENT",
+              "senderId": "<user:ada>",
+              "sessionId": "<session:main>",
+              "stage": 2,
+              "timestamp": "<ts:5>"
+            }
+          ]
+        },
+        "success": true
+      },
+      "changes": [],
+      "changesAtResponse": [],
+      "settled": true,
+      "trace": {
+        "complete": true,
+        "connections": "<unasserted: pool high-water mark — pg.Pool opens connections on demand under concurrent queries, so this is scheduling, not a property of the work; refused on every step by driver.ts; see the step declaration>",
+        "transactions": 6,
+        "statements": 6,
+        "byKind": {
+          "INSERT": 3,
+          "SELECT": 3
+        },
+        "rowsRead": {
+          "Message": 6,
+          "Relationship": 2,
+          "RelationshipMember": 2,
+          "Session": 2
+        },
+        "shapes": [
+          {
+            "occurrences": 3,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "INSERT": 1
+            },
+            "statements": [
+              {
+                "kind": "INSERT",
+                "protocol": "extended",
+                "relations": [
+                  "User"
+                ],
+                "topRows": 1,
+                "rowsRead": {},
+                "planNodes": [
+                  "Insert",
+                  "Result"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Message"
+                ],
+                "topRows": 6,
+                "rowsRead": {
+                  "Message": 6
+                },
+                "planNodes": [
+                  "Limit",
+                  "Index Scan Backward"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 2,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Relationship",
+                  "RelationshipMember",
+                  "Session"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "Relationship": 1,
+                  "RelationshipMember": 1,
+                  "Session": 1
+                },
+                "planNodes": [
+                  "Limit",
+                  "Nested Loop",
+                  "Nested Loop",
+                  "Index Scan",
+                  "Index Only Scan",
+                  "Index Only Scan"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "label": "messages as bob@e2e.test",
+      "status": 200,
+      "body": {
+        "data": {
+          "hasMore": false,
+          "messages": [
+            {
+              "content": "Welcome! Ada Lovelace invited you to work through some challenges together.",
+              "id": "<message:14>",
+              "refiningNeedId": null,
+              "role": "AI",
+              "senderId": null,
+              "sessionId": "<session:main>",
+              "stage": 0,
+              "timestamp": "<ts:1>"
+            },
+            {
+              "content": "Things have been tense lately between us.",
+              "id": "<message:15>",
+              "refiningNeedId": null,
+              "role": "USER",
+              "senderId": "<user:bob>",
+              "sessionId": "<session:main>",
+              "stage": 0,
+              "timestamp": "<ts:2>"
+            },
+            {
+              "content": "I hear you. Tell me more about what's been happening.",
+              "id": "<message:16>",
+              "refiningNeedId": null,
+              "role": "AI",
+              "senderId": null,
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:3>"
+            },
+            {
+              "content": "I feel like they don't see how much I'm dealing with at work.",
+              "id": "<message:17>",
+              "refiningNeedId": null,
+              "role": "USER",
+              "senderId": "<user:bob>",
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:4>"
+            },
+            {
+              "content": "That sounds really hard. Can you tell me more?",
+              "id": "<message:18>",
+              "refiningNeedId": null,
+              "role": "AI",
+              "senderId": null,
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:5>"
+            },
+            {
+              "content": "I work so hard and come home exhausted, but there's always more to do.",
+              "id": "<message:19>",
+              "refiningNeedId": null,
+              "role": "USER",
+              "senderId": "<user:bob>",
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:6>"
+            },
+            {
+              "content": "I understand. How long has this been going on?",
+              "id": "<message:20>",
+              "refiningNeedId": null,
+              "role": "AI",
+              "senderId": null,
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:7>"
+            },
+            {
+              "content": "Months now. I don't know how to get through to them.",
+              "id": "<message:21>",
+              "refiningNeedId": null,
+              "role": "USER",
+              "senderId": "<user:bob>",
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:8>"
+            },
+            {
+              "content": "Do you feel like I understand what you've been going through?",
+              "id": "<message:22>",
+              "refiningNeedId": null,
+              "role": "AI",
+              "senderId": null,
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:9>"
+            },
+            {
+              "content": "Yes, I feel heard.",
+              "id": "<message:23>",
+              "refiningNeedId": null,
+              "role": "USER",
+              "senderId": "<user:bob>",
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:10>"
+            }
+          ]
+        },
+        "success": true
+      },
+      "changes": [],
+      "changesAtResponse": [],
+      "settled": true,
+      "trace": {
+        "complete": true,
+        "connections": "<unasserted: pool high-water mark — pg.Pool opens connections on demand under concurrent queries, so this is scheduling, not a property of the work; refused on every step by driver.ts; see the step declaration>",
+        "transactions": 6,
+        "statements": 6,
+        "byKind": {
+          "INSERT": 3,
+          "SELECT": 3
+        },
+        "rowsRead": {
+          "Message": 10,
+          "Relationship": 2,
+          "RelationshipMember": 2,
+          "Session": 2
+        },
+        "shapes": [
+          {
+            "occurrences": 3,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "INSERT": 1
+            },
+            "statements": [
+              {
+                "kind": "INSERT",
+                "protocol": "extended",
+                "relations": [
+                  "User"
+                ],
+                "topRows": 1,
+                "rowsRead": {},
+                "planNodes": [
+                  "Insert",
+                  "Result"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Message"
+                ],
+                "topRows": 10,
+                "rowsRead": {
+                  "Message": 10
+                },
+                "planNodes": [
+                  "Limit",
+                  "Index Scan Backward"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 2,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Relationship",
+                  "RelationshipMember",
+                  "Session"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "Relationship": 1,
+                  "RelationshipMember": 1,
+                  "Session": 1
+                },
+                "planNodes": [
+                  "Limit",
+                  "Nested Loop",
+                  "Nested Loop",
+                  "Index Scan",
+                  "Index Only Scan",
+                  "Index Only Scan"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "label": "session state as bob@e2e.test",
+      "status": 200,
+      "body": {
+        "data": {
+          "compact": {
+            "canAdvance": true,
+            "isFirstSession": true,
+            "mySigned": true,
+            "mySignedAt": null,
+            "partnerSigned": true,
+            "partnerSignedAt": null
+          },
+          "invitation": {
+            "acceptedAt": "<ts:13>",
+            "createdAt": "<ts:13>",
+            "expiresAt": "<ts:15>",
+            "id": "<invitation:main>",
+            "invitedBy": {
+              "id": "<user:ada>",
+              "name": null
+            },
+            "isInviter": false,
+            "messageConfirmed": true,
+            "messageConfirmedAt": "<ts:13>",
+            "sessionId": "<session:main>",
+            "status": "ACCEPTED",
+            "topicFrame": null,
+            "topicFrameConfirmedAt": null
+          },
+          "messages": {
+            "hasMore": false,
+            "messages": [
+              {
+                "content": "Welcome! Ada Lovelace invited you to work through some challenges together.",
+                "id": "<message:14>",
+                "role": "AI",
+                "senderId": null,
+                "sessionId": "<session:main>",
+                "stage": 0,
+                "timestamp": "<ts:2>"
+              },
+              {
+                "content": "Things have been tense lately between us.",
+                "id": "<message:15>",
+                "role": "USER",
+                "senderId": "<user:bob>",
+                "sessionId": "<session:main>",
+                "stage": 0,
+                "timestamp": "<ts:3>"
+              },
+              {
+                "content": "I hear you. Tell me more about what's been happening.",
+                "id": "<message:16>",
+                "role": "AI",
+                "senderId": null,
+                "sessionId": "<session:main>",
+                "stage": 1,
+                "timestamp": "<ts:4>"
+              },
+              {
+                "content": "I feel like they don't see how much I'm dealing with at work.",
+                "id": "<message:17>",
+                "role": "USER",
+                "senderId": "<user:bob>",
+                "sessionId": "<session:main>",
+                "stage": 1,
+                "timestamp": "<ts:5>"
+              },
+              {
+                "content": "That sounds really hard. Can you tell me more?",
+                "id": "<message:18>",
+                "role": "AI",
+                "senderId": null,
+                "sessionId": "<session:main>",
+                "stage": 1,
+                "timestamp": "<ts:6>"
+              },
+              {
+                "content": "I work so hard and come home exhausted, but there's always more to do.",
+                "id": "<message:19>",
+                "role": "USER",
+                "senderId": "<user:bob>",
+                "sessionId": "<session:main>",
+                "stage": 1,
+                "timestamp": "<ts:7>"
+              },
+              {
+                "content": "I understand. How long has this been going on?",
+                "id": "<message:20>",
+                "role": "AI",
+                "senderId": null,
+                "sessionId": "<session:main>",
+                "stage": 1,
+                "timestamp": "<ts:8>"
+              },
+              {
+                "content": "Months now. I don't know how to get through to them.",
+                "id": "<message:21>",
+                "role": "USER",
+                "senderId": "<user:bob>",
+                "sessionId": "<session:main>",
+                "stage": 1,
+                "timestamp": "<ts:9>"
+              },
+              {
+                "content": "Do you feel like I understand what you've been going through?",
+                "id": "<message:22>",
+                "role": "AI",
+                "senderId": null,
+                "sessionId": "<session:main>",
+                "stage": 1,
+                "timestamp": "<ts:10>"
+              },
+              {
+                "content": "Yes, I feel heard.",
+                "id": "<message:23>",
+                "role": "USER",
+                "senderId": "<user:bob>",
+                "sessionId": "<session:main>",
+                "stage": 1,
+                "timestamp": "<ts:11>"
+              }
+            ]
+          },
+          "progress": {
+            "canAdvance": false,
+            "milestones": {
+              "feelHeardConfirmedAt": "<ts:14>",
+              "witnessStartedAt": "<ts:8>"
+            },
+            "myProgress": {
+              "completedAt": null,
+              "gatesSatisfied": {},
+              "stage": 2,
+              "startedAt": "<ts:14>",
+              "status": "IN_PROGRESS"
+            },
+            "partnerProgress": {
+              "completedAt": null,
+              "stage": 2,
+              "startedAt": "<ts:1>",
+              "status": "IN_PROGRESS"
+            },
+            "sessionId": "<session:main>"
+          },
+          "session": {
+            "createdAt": "<ts:12>",
+            "currentStage": 2,
+            "id": "<session:main>",
+            "lastSeenChatItemId": null,
+            "lastViewedAt": null,
+            "myProgress": {
+              "stage": 2,
+              "status": "IN_PROGRESS"
+            },
+            "partner": {
+              "id": "<user:ada>",
+              "name": "Ada Lovelace",
+              "nickname": "Ada Lovelace"
+            },
+            "partnerLastActiveAt": "<ts:1>",
+            "partnerLastViewedAt": null,
+            "relationshipId": "<relationship:main>",
+            "resolvedAt": null,
+            "sourceInnerThoughts": null,
+            "stageStatus": "IN_PROGRESS",
+            "status": "ACTIVE"
+          }
+        },
+        "success": true
+      },
+      "changes": [],
+      "changesAtResponse": [],
+      "settled": true,
+      "trace": {
+        "complete": true,
+        "connections": "<unasserted: pool high-water mark — pg.Pool opens connections on demand under concurrent queries, so this is scheduling, not a property of the work; refused on every step by driver.ts; see the step declaration>",
+        "transactions": 21,
+        "statements": 21,
+        "byKind": {
+          "INSERT": 3,
+          "SELECT": 18
+        },
+        "rowsRead": {
+          "InnerWorkSession": 0,
+          "Invitation": 1,
+          "Message": 11,
+          "Relationship": 4,
+          "RelationshipMember": 6,
+          "Session": 3,
+          "StageProgress": 9,
+          "User": 3,
+          "UserVessel": 2
+        },
+        "shapes": [
+          {
+            "occurrences": 3,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "INSERT": 1
+            },
+            "statements": [
+              {
+                "kind": "INSERT",
+                "protocol": "extended",
+                "relations": [
+                  "User"
+                ],
+                "topRows": 1,
+                "rowsRead": {},
+                "planNodes": [
+                  "Insert",
+                  "Result"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "InnerWorkSession"
+                ],
+                "topRows": 0,
+                "rowsRead": {
+                  "InnerWorkSession": 0
+                },
+                "planNodes": [
+                  "Limit",
+                  "Index Scan Backward"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Invitation"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "Invitation": 1
+                },
+                "planNodes": [
+                  "Limit",
+                  "Sort",
+                  "Bitmap Heap Scan",
+                  "Bitmap Index Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Message"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "Message": 1
+                },
+                "planNodes": [
+                  "Limit",
+                  "Index Scan Backward"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Message"
+                ],
+                "topRows": 10,
+                "rowsRead": {
+                  "Message": 10
+                },
+                "planNodes": [
+                  "Limit",
+                  "Index Scan Backward"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 2,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Relationship",
+                  "RelationshipMember",
+                  "Session"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "Relationship": 1,
+                  "RelationshipMember": 1,
+                  "Session": 1
+                },
+                "planNodes": [
+                  "Limit",
+                  "Nested Loop",
+                  "Nested Loop",
+                  "Index Scan",
+                  "Index Only Scan",
+                  "Index Only Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 2,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Relationship"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "Relationship": 1
+                },
+                "planNodes": [
+                  "Index Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 2,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "RelationshipMember"
+                ],
+                "topRows": 2,
+                "rowsRead": {
+                  "RelationshipMember": 2
+                },
+                "planNodes": [
+                  "Bitmap Heap Scan",
+                  "Bitmap Index Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Session"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "Session": 0
+                },
+                "planNodes": [
+                  "Aggregate",
+                  "Bitmap Heap Scan",
+                  "Bitmap Index Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Session"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "Session": 1
+                },
+                "planNodes": [
+                  "Limit",
+                  "Index Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "StageProgress"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "StageProgress": 3
+                },
+                "planNodes": [
+                  "Limit",
+                  "Sort",
+                  "Index Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "StageProgress"
+                ],
+                "topRows": 6,
+                "rowsRead": {
+                  "StageProgress": 6
+                },
+                "planNodes": [
+                  "Bitmap Heap Scan",
+                  "Bitmap Index Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "User"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "User": 1
+                },
+                "planNodes": [
+                  "Limit",
+                  "Index Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "User"
+                ],
+                "topRows": 2,
+                "rowsRead": {
+                  "User": 2
+                },
+                "planNodes": [
+                  "Bitmap Heap Scan",
+                  "Bitmap Index Scan"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 2,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "UserVessel"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "UserVessel": 1
+                },
+                "planNodes": [
+                  "Limit",
+                  "Index Scan"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "label": "messages page of 5 as bob@e2e.test",
+      "status": 200,
+      "body": {
+        "data": {
+          "hasMore": true,
+          "messages": [
+            {
+              "content": "I work so hard and come home exhausted, but there's always more to do.",
+              "id": "<message:19>",
+              "refiningNeedId": null,
+              "role": "USER",
+              "senderId": "<user:bob>",
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:1>"
+            },
+            {
+              "content": "I understand. How long has this been going on?",
+              "id": "<message:20>",
+              "refiningNeedId": null,
+              "role": "AI",
+              "senderId": null,
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:2>"
+            },
+            {
+              "content": "Months now. I don't know how to get through to them.",
+              "id": "<message:21>",
+              "refiningNeedId": null,
+              "role": "USER",
+              "senderId": "<user:bob>",
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:3>"
+            },
+            {
+              "content": "Do you feel like I understand what you've been going through?",
+              "id": "<message:22>",
+              "refiningNeedId": null,
+              "role": "AI",
+              "senderId": null,
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:4>"
+            },
+            {
+              "content": "Yes, I feel heard.",
+              "id": "<message:23>",
+              "refiningNeedId": null,
+              "role": "USER",
+              "senderId": "<user:bob>",
+              "sessionId": "<session:main>",
+              "stage": 1,
+              "timestamp": "<ts:5>"
+            }
+          ]
+        },
+        "success": true
+      },
+      "changes": [],
+      "changesAtResponse": [],
+      "settled": true,
+      "trace": {
+        "complete": true,
+        "connections": "<unasserted: pool high-water mark — pg.Pool opens connections on demand under concurrent queries, so this is scheduling, not a property of the work; refused on every step by driver.ts; see the step declaration>",
+        "transactions": 6,
+        "statements": 6,
+        "byKind": {
+          "INSERT": 3,
+          "SELECT": 3
+        },
+        "rowsRead": {
+          "Message": 6,
+          "Relationship": 2,
+          "RelationshipMember": 2,
+          "Session": 2
+        },
+        "shapes": [
+          {
+            "occurrences": 3,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "INSERT": 1
+            },
+            "statements": [
+              {
+                "kind": "INSERT",
+                "protocol": "extended",
+                "relations": [
+                  "User"
+                ],
+                "topRows": 1,
+                "rowsRead": {},
+                "planNodes": [
+                  "Insert",
+                  "Result"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 1,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Message"
+                ],
+                "topRows": 6,
+                "rowsRead": {
+                  "Message": 6
+                },
+                "planNodes": [
+                  "Limit",
+                  "Index Scan Backward"
+                ]
+              }
+            ]
+          },
+          {
+            "occurrences": 2,
+            "explicit": false,
+            "isolation": null,
+            "statementCount": 1,
+            "kinds": {
+              "SELECT": 1
+            },
+            "statements": [
+              {
+                "kind": "SELECT",
+                "protocol": "extended",
+                "relations": [
+                  "Relationship",
+                  "RelationshipMember",
+                  "Session"
+                ],
+                "topRows": 1,
+                "rowsRead": {
+                  "Relationship": 1,
+                  "RelationshipMember": 1,
+                  "Session": 1
+                },
+                "planNodes": [
+                  "Limit",
+                  "Nested Loop",
+                  "Nested Loop",
+                  "Index Scan",
+                  "Index Only Scan",
+                  "Index Only Scan"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

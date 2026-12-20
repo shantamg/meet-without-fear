@@ -160,7 +160,7 @@ This allows different tests to use different fixtures without restarting the ser
 
 ### How It Works
 
-When `E2E_AUTH_BYPASS=true`:
+When `E2E_AUTH_BYPASS=true` and `NODE_ENV` is `development`, `test` or `e2e` (`isE2EBypassEnabled()`, `backend/src/lib/e2e-bypass.ts`; with any other `NODE_ENV`, unset included, the API refuses to start):
 
 1. **Test creates headers:**
    ```typescript
@@ -182,11 +182,15 @@ When `E2E_AUTH_BYPASS=true`:
 ```typescript
 // mobile/src/providers/E2EAuthProvider.tsx
 export function E2EAuthProvider({ children }) {
-  // Reads e2e-user-id, e2e-user-email from URL params
-  // Configures API client to inject these as headers
+  // Reads e2e-user-id, e2e-user-email (and optionally e2e-fixture-id) from the URL params on web,
+  // or from the launch link on native (mobile/src/lib/e2eUserLink.ts)
+  // Configures API client to inject these as headers (x-e2e-fixture-id when a fixture is named)
   // Provides mock auth context to the app
 }
 ```
+
+Without a user in the URL or link, the app signs in as a fixed default user whose id is a UUIDv7
+(`DEFAULT_E2E_USER_INFO`), so the bypass accepts it.
 
 ## Test Fixtures
 
@@ -244,8 +248,9 @@ await new SessionBuilder(request)
 
 | Stage | Description |
 |-------|-------------|
-| `CREATED` | Session created, compact not signed |
-| `EMPATHY_SHARED_A` | User A completed Stage 1 |
+| `CREATED` | Session created, compact not signed; User B not a participant |
+| `INVITATION_READY` | User A signed the compact and sent the invitation (PENDING); User B not a participant — seed this to test accept |
+| `EMPATHY_SHARED_A` | User A completed Stage 1 and shared empathy; User B has accepted (session ACTIVE) and not begun — do not accept again |
 | `FEEL_HEARD_B` | User B felt heard, reconciler ready |
 | `RECONCILER_SHOWN_B` | User B felt heard, reconciler returned `OFFER_SHARING` (significant gaps), share-offer row transitioned to `OFFERED` once the subject fetched it |
 | `CONTEXT_SHARED_B` | Both users active, context shared |
@@ -253,9 +258,19 @@ await new SessionBuilder(request)
 | `NEED_MAPPING_COMPLETE` | Stage 3: Both users identified needs and confirmed common ground |
 | `STRATEGIC_REPAIR_COMPLETE` | Stage 4: Strategies collected, ranked, and agreement created |
 
+Every stage is a state the app can reach (work-2km7): before the invitation is accepted only the
+inviter is a participant — the app creates the invitee's participant, MAIN conversation and read
+state at accept — and from `EMPATHY_SHARED_A` on both have joined. The fixture writer refuses a
+scenario that breaks this (`backend/src/testing/fixture-scenarios/reachability.ts`).
+
 ### Implementation
 
-The State Factory (`backend/src/testing/state-factory.ts`) uses Prisma transactions to atomically create all required data for a given stage.
+The State Factory (`backend/src/testing/state-factory.ts`) creates all required data for a given stage atomically, in one Prisma transaction. It has two layers behind it:
+
+- **Scenario model** (`backend/src/testing/fixture-scenarios/scenarios.ts`, types in `scenario-model.ts`): each `TargetStage` is a declarative, schema-independent description — the participants, the milestones each has reached (`compact_signed`, `feel_heard`, `empathy_validated`, `needs_shared`, `choices_shared`, `closed`, …, the keys of the target schema's `milestone` table) with timestamps, and the content they produced (messages, empathy attempt, needs, proposals and choices, reconciler result). No stage numbers or `gatesSatisfied` keys appear in it.
+- **Current-shape writer** (`backend/src/testing/fixture-scenarios/current-shape.ts`): translates a scenario into today's tables — `StageProgress` rows, stage integers, `gatesSatisfied` JSON, `Session.status`, `Invitation` flags. Its milestone ↔ gate-key table is `GATE_ENCODING`. It reproduces the pre-rebuild factory's rows exactly (same values, timestamp lattice and write order), which is what keeps the recorded golden suite valid across a fixture rebuild.
+
+To add a stage, add a `TargetStage` member (`fixture-scenarios/target-stage.ts`) and a builder in `scenarios.ts`; the writer needs no change unless the scenario uses content it has never written.
 
 ## Ably (Real-Time Messaging)
 
@@ -267,7 +282,13 @@ If `ABLY_API_KEY` is set, tests use **real Ably**:
 
 ### When Not Configured
 
-The backend returns mock tokens that allow the client to initialize:
+The hermetic E2E setup has no key. The backend skips publishing, and the specs reload (web) or reopen the
+session link (native) where they would otherwise wait for a realtime event.
+
+With the E2E auth bypass on, `GET /api/auth/ably-token` answers `{ realtimeDisabled: true }`, and the app's
+token callback fails without a token, so the Ably client stays disconnected and never dials `realtime.ably.io`
+(`backend/src/controllers/auth.ts`, `mobile/src/lib/ably.ts`). Outside E2E, development without a key still
+gets a mock token that lets the client initialize:
 
 ```typescript
 // Returns mock token with full capability
@@ -353,7 +374,7 @@ test('user journey', async ({ page, request }) => {
 
 ## E2E Helper Routes
 
-Enabled only when `E2E_AUTH_BYPASS=true`:
+Enabled only when `E2E_AUTH_BYPASS=true` and `NODE_ENV` is `development`, `test` or `e2e`:
 
 | Endpoint | Purpose |
 |----------|---------|
@@ -404,8 +425,10 @@ Enabled only when `E2E_AUTH_BYPASS=true`:
 | `backend/src/lib/e2e-fixtures.ts` | Fixture loading logic |
 | `backend/src/lib/bedrock.ts` | LLM mock toggle |
 | `backend/src/routes/e2e.ts` | E2E helper endpoints |
-| `backend/src/testing/state-factory.ts` | Session stage creation |
+| `backend/src/testing/state-factory.ts` | Session stage creation (public surface) |
+| `backend/src/testing/fixture-scenarios/` | Stage scenarios (milestones + content) and the current-shape writer |
 | `mobile/src/providers/E2EAuthProvider.tsx` | Mobile auth bypass |
+| `e2e/mobile/` | Native app tests: build (`build-app.ts`), runner (`run-flows.ts`), Maestro flows, API scripts |
 
 ## Test Run Publishing & Dashboard
 
@@ -497,3 +520,77 @@ Two-browser tests simulate both users simultaneously in separate browser context
 
 **Fixture Operations Registry:**
 Each fixture can define `operations` for non-streaming AI responses (reconciler analysis, share suggestions). The registry maps operation names to fixture response objects.
+
+### Running several suites side by side (ports)
+
+The configs read `E2E_API_PORT` (default 3000) and `E2E_WEB_PORT` (default 8082) once, via `e2e/e2e-ports.ts`.
+They drive the backend `PORT`, the Expo `--port`, `EXPO_PUBLIC_API_URL`, every `baseURL`, the health URL,
+and the `API_BASE_URL` / `APP_BASE_URL` the specs read (overriding the defaults in `e2e/.env.test`).
+Under the e2e bypass the backend also adds `http://localhost:$E2E_WEB_PORT` to its CORS origins.
+
+```bash
+E2E_API_PORT=3100 E2E_WEB_PORT=8182 npx playwright test --config=playwright.config.ts
+```
+
+Each concurrent run also needs its own database (`DATABASE_URL` and the per-role `*_DATABASE_URL`s), because
+global setup truncates it. Wait for chosen ports to be free; never kill another agent's server. `reuseExistingServer`
+is `false`, so a busy port fails the run instead of attaching to someone else's server.
+Not parameterised: `mobile/package.json` `start:e2e`, the Python gold-loop scripts (`scripts/mwf_gold_loop.py`
+requires `:8082`; use `MWF_API_URL`/`MWF_APP_URL` plus `MWF_ALLOW_NON_E2E_WEB=1`), and the local-deploy config.
+
+The Expo command passes `--clear`: Metro's transform cache does not key on `EXPO_PUBLIC_API_URL`, so without it a
+bundle built for one API port is silently reused for another (the page then calls the old API port and fails CORS).
+
+## Native App Tests (Maestro)
+
+The same journeys run against the native app on an iOS simulator and an Android emulator, driven by
+[Maestro](https://maestro.mobile.dev). The setup matches the browser suite: `e2e/.env.test`, `global-setup.ts` on the
+`_e2e` database, the API with the auth bypass and mocked-AI fixtures. Only the client differs: a release build of the
+app made in E2E mode (`EXPO_PUBLIC_E2E_MODE=true`, app id `com.meetwithoutfear.app.e2e`).
+
+```bash
+npm run build:e2e:mobile -- --platform ios        # or android; skips the build when nothing it depends on changed (--force)
+npm run test:e2e:mobile -- --platform ios         # every flow in e2e/mobile/flows/; exits non-zero on any failure
+npm run test:e2e:mobile -- --platform android --flow flows/two-party-journey.yaml
+```
+
+The runner uses a booted simulator or an online emulator, or starts one (`E2E_IOS_DEVICE`, default `iPhone 17`, on
+the newest iOS runtime installed, or the one `E2E_IOS_RUNTIME` names, e.g. `26.5`; `E2E_AVD`, default `mwf-e2e`,
+started headless with `-no-window`), and stops only what it started. Output (JUnit report, API log, Maestro logs, screenshots) goes to `e2e/mobile/output/<platform>-<time>/`.
+
+**Limits and prerequisites**
+
+- **iOS 27 and 26.x.** Since the Expo SDK 58 / React Native 0.88 upgrade (work-4aso.1) the app adopts the UIScene
+  lifecycle that iOS 27 enforces; before it, an Xcode 27 build crashed at launch on iOS 27.
+- Xcode 27 with an iOS 27 or 26.x simulator runtime; the Android SDK (platform 37, build-tools 37, NDK 27.1; Gradle
+  downloads the first two if missing) with JDK 17 (`E2E_JAVA_HOME`, default Zulu 17) and the `mwf-e2e` AVD; the Maestro
+  CLI on `PATH`. Builds are local only (no EAS).
+- The API listens on port 3600, which the build is baked against. The runner shares the `_e2e` database with
+  Playwright, so do not run both at once, and do not build iOS and Android at the same time (memory).
+- No window and no privacy permission is needed: the simulator is booted with `simctl` (Simulator.app stays closed)
+  and the emulator runs headless.
+- Android E2E builds get a larger Gradle heap (`withE2EGradleMemory` in `mobile/app.config.js`); a release build
+  runs out of Metaspace with the default.
+
+**How a flow signs in.** A flow seeds its user through the API (`scripts/*.js`, Maestro `runScript`, run on the
+host) and opens `meetwithoutfear://session/<id>?e2e-user-id=…&e2e-user-email=…&e2e-fixture-id=…`. The app reads the
+link (`mobile/src/lib/e2eUserLink.ts`) as the web build reads its URL.
+
+**Flows** (`e2e/mobile/flows/`, shared steps in `subflows/`):
+
+| Flow | Mirrors |
+|------|---------|
+| `home-signed-in.yaml`, `single-user-smoke.yaml` | the harness smoke checks |
+| `single-user-journey-send-as-is.yaml`, `single-user-journey-edit-first.yaml` | `single-user-journey.spec.ts` |
+| `two-party-journey.yaml` | `two-browser-full-flow.spec.ts`: the device is the inviter; the partner is driven through the API (`scripts/partner.js`) |
+
+**Differences from the browser specs**
+
+- Network responses cannot be observed on the device, so where a spec asserts a response (status codes, request
+  counts) the flow asserts the resulting server state through the API instead.
+- Where a spec reloads, a flow reopens the session link.
+- The composer ignores typing while a turn or a button action's AI follow-up is pending. Playwright's `fill()`
+  waits for an editable field; Maestro types at once, so `subflows/send-message.yaml` first waits for the typing
+  indicator to go, then checks that the text landed.
+- `assertNotVisible` sees only what is on screen. The two-party flow's privacy checks pair it with API checks on
+  the inviter's whole transcript and reads (`partner.js`), made before each of the partner's shares.

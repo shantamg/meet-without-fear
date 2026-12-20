@@ -7,6 +7,7 @@
 
 import rateLimit, { type Options } from 'express-rate-limit';
 import { Request } from 'express';
+import { isE2EBypassEnabled } from '../lib/e2e-bypass';
 
 /**
  * Key generator: uses authenticated user ID when available, falls back to IP.
@@ -38,7 +39,7 @@ export const streamingRateLimit = rateLimit({
       message: 'Too many messages. Please wait a moment before sending another.',
     },
   },
-  skip: () => process.env.E2E_AUTH_BYPASS === 'true' && process.env.NODE_ENV !== 'production',
+  skip: () => isE2EBypassEnabled(),
   validate,
 });
 
@@ -59,7 +60,34 @@ export const empathyRateLimit = rateLimit({
       message: 'Too many requests. Please wait a moment.',
     },
   },
-  skip: () => process.env.E2E_AUTH_BYPASS === 'true' && process.env.NODE_ENV !== 'production',
+  skip: () => isE2EBypassEnabled(),
+  validate,
+});
+
+/**
+ * Needs share previews per user per minute (AR1-7). One preview asks the model once per live need, and the app
+ * previews again on every Send tap; five leaves room for edits and retries.
+ */
+export const NEEDS_SHARE_PREVIEW_LIMIT_PER_MINUTE = 5;
+
+/**
+ * Rate limiter for POST /sessions/:id/needs/share-preview (AR1-7): per user, so one caller cannot run up model
+ * calls from behind the global per-IP limit.
+ */
+export const needsSharePreviewRateLimit = rateLimit({
+  windowMs: 60 * 1000,
+  limit: NEEDS_SHARE_PREVIEW_LIMIT_PER_MINUTE,
+  keyGenerator,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: {
+      code: 'RATE_LIMITED',
+      message: 'Too many previews. Please wait a moment before trying again.',
+    },
+  },
+  skip: () => isE2EBypassEnabled(),
   validate,
 });
 
@@ -80,7 +108,7 @@ export const authRateLimit = rateLimit({
       message: 'Too many auth requests. Please wait a moment.',
     },
   },
-  skip: () => process.env.E2E_AUTH_BYPASS === 'true' && process.env.NODE_ENV !== 'production',
+  skip: () => isE2EBypassEnabled(),
   validate,
 });
 
@@ -101,7 +129,7 @@ export const invitationLookupRateLimit = rateLimit({
       message: 'Too many requests. Please wait a moment.',
     },
   },
-  skip: () => process.env.E2E_AUTH_BYPASS === 'true' && process.env.NODE_ENV !== 'production',
+  skip: () => isE2EBypassEnabled(),
   validate,
 });
 
@@ -122,6 +150,6 @@ export const globalRateLimit = rateLimit({
       message: 'Too many requests. Please slow down.',
     },
   },
-  skip: () => process.env.E2E_AUTH_BYPASS === 'true' && process.env.NODE_ENV !== 'production',
+  skip: () => isE2EBypassEnabled(),
   validate,
 });

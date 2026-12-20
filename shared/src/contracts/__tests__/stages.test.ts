@@ -6,13 +6,11 @@ import {
   signCompactRequestSchema,
   feelHeardRequestSchema,
   saveEmpathyDraftRequestSchema,
+  editPreJoinDraftFirstRequestSchema,
   consentToShareRequestSchema,
   validateEmpathyRequestSchema,
   recordEmotionRequestSchema,
   confirmNeedsRequestSchema,
-  proposeStrategyRequestSchema,
-  rankStrategiesRequestSchema,
-  confirmAgreementRequestSchema,
 } from '../stages';
 
 describe('signCompactRequestSchema', () => {
@@ -99,6 +97,22 @@ describe('saveEmpathyDraftRequestSchema', () => {
   });
 });
 
+describe('editPreJoinDraftFirstRequestSchema (work-9309)', () => {
+  it.each([{}, { timeZone: 'America/Los_Angeles' }, { timeZone: 'UTC' }, { timeZone: 'Etc/GMT+8' }])(
+    'accepts %j',
+    body => {
+      expect(editPreJoinDraftFirstRequestSchema.safeParse(body).success).toBe(true);
+    },
+  );
+
+  it.each([{ timeZone: 'UTC"; DROP' }, { timeZone: 'x'.repeat(65) }, { timeZone: '' }, { other: 1 }])(
+    'rejects %j',
+    body => {
+      expect(editPreJoinDraftFirstRequestSchema.safeParse(body).success).toBe(false);
+    },
+  );
+});
+
 describe('consentToShareRequestSchema', () => {
   it('accepts consent true', () => {
     const result = consentToShareRequestSchema.safeParse({
@@ -107,11 +121,11 @@ describe('consentToShareRequestSchema', () => {
     expect(result.success).toBe(true);
   });
 
-  it('accepts consent false', () => {
+  it('rejects consent false: declining is not a submission (FN-1)', () => {
     const result = consentToShareRequestSchema.safeParse({
       consent: false,
     });
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(false);
   });
 
   it('rejects missing consent', () => {
@@ -186,7 +200,7 @@ describe('recordEmotionRequestSchema', () => {
 describe('confirmNeedsRequestSchema', () => {
   it('accepts valid needIds', () => {
     const result = confirmNeedsRequestSchema.safeParse({
-      needIds: ['clxxxxxxxxxxxxxxxxxx123', 'clxxxxxxxxxxxxxxxxxx456'],
+      needIds: ['0190f3a2-6c1e-7b4d-9a8e-3f2b1c0d4e51', '0190f3a2-6c1e-7b4d-9a8e-3f2b1c0d4e52'],
     });
     expect(result.success).toBe(true);
   });
@@ -200,10 +214,10 @@ describe('confirmNeedsRequestSchema', () => {
 
   it('accepts with adjustments', () => {
     const result = confirmNeedsRequestSchema.safeParse({
-      needIds: ['clxxxxxxxxxxxxxxxxxx123'],
+      needIds: ['0190f3a2-6c1e-7b4d-9a8e-3f2b1c0d4e51'],
       adjustments: [
         {
-          needId: 'clxxxxxxxxxxxxxxxxxx123',
+          needId: '0190f3a2-6c1e-7b4d-9a8e-3f2b1c0d4e51',
           confirmed: true,
         },
       ],
@@ -213,88 +227,15 @@ describe('confirmNeedsRequestSchema', () => {
 
   it('accepts adjustment with correction', () => {
     const result = confirmNeedsRequestSchema.safeParse({
-      needIds: ['clxxxxxxxxxxxxxxxxxx123'],
+      needIds: ['0190f3a2-6c1e-7b4d-9a8e-3f2b1c0d4e51'],
       adjustments: [
         {
-          needId: 'clxxxxxxxxxxxxxxxxxx123',
+          needId: '0190f3a2-6c1e-7b4d-9a8e-3f2b1c0d4e51',
           confirmed: false,
           correction: "That's not quite right, I meant...",
         },
       ],
     });
     expect(result.success).toBe(true);
-  });
-});
-
-describe('proposeStrategyRequestSchema', () => {
-  it('accepts valid strategy', () => {
-    const result = proposeStrategyRequestSchema.safeParse({
-      description: 'We could try having weekly check-ins about finances',
-      needsAddressed: ['need-1', 'need-2'],
-    });
-    expect(result.success).toBe(true);
-  });
-
-  it('accepts with optional fields', () => {
-    const result = proposeStrategyRequestSchema.safeParse({
-      description: 'We could try having weekly check-ins about finances',
-      needsAddressed: ['need-1'],
-      duration: '2 weeks',
-      measureOfSuccess: 'We both feel more informed',
-    });
-    expect(result.success).toBe(true);
-  });
-
-  it('rejects description under 10 chars', () => {
-    const result = proposeStrategyRequestSchema.safeParse({
-      description: 'Short',
-      needsAddressed: ['need-1'],
-    });
-    expect(result.success).toBe(false);
-  });
-
-  it('rejects empty needsAddressed', () => {
-    const result = proposeStrategyRequestSchema.safeParse({
-      description: 'A valid description here',
-      needsAddressed: [],
-    });
-    expect(result.success).toBe(false);
-  });
-});
-
-describe('rankStrategiesRequestSchema', () => {
-  it('accepts valid rankings', () => {
-    const result = rankStrategiesRequestSchema.safeParse({
-      rankedIds: ['clxxxxxxxxxxxxxxxxxx123', 'clxxxxxxxxxxxxxxxxxx456'],
-    });
-    expect(result.success).toBe(true);
-  });
-
-  it('rejects empty rankings', () => {
-    const result = rankStrategiesRequestSchema.safeParse({
-      rankedIds: [],
-    });
-    expect(result.success).toBe(false);
-  });
-});
-
-describe('confirmAgreementRequestSchema', () => {
-  it('accepts confirmed true', () => {
-    const result = confirmAgreementRequestSchema.safeParse({
-      confirmed: true,
-    });
-    expect(result.success).toBe(true);
-  });
-
-  it('accepts confirmed false', () => {
-    const result = confirmAgreementRequestSchema.safeParse({
-      confirmed: false,
-    });
-    expect(result.success).toBe(true);
-  });
-
-  it('rejects missing confirmed', () => {
-    const result = confirmAgreementRequestSchema.safeParse({});
-    expect(result.success).toBe(false);
   });
 });

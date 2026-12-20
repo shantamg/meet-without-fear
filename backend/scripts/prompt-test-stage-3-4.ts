@@ -10,7 +10,9 @@
  *   cd backend && npx tsx scripts/prompt-test-stage-3-4.ts
  *
  * Requires:
- *   - Backend running on localhost:3000 with E2E_AUTH_BYPASS=true, MOCK_LLM=false
+ *   - Backend running on localhost:3000 with E2E_AUTH_BYPASS=true, NODE_ENV=development
+ *     (or test; the bypass is off and the server refuses to start otherwise,
+ *     see src/lib/e2e-bypass.ts), MOCK_LLM=false
  */
 
 const API_BASE = process.env.API_BASE_URL || 'http://localhost:3000';
@@ -251,9 +253,18 @@ async function main() {
 
   // Consent to share
   console.log('\n  Consenting to share needs...');
-  await api('POST', `/sessions/${sessionId}/needs/consent`, alex, { needIds: alexNeedIds });
+  // The share carries the previewed texts its owner was shown (AR1-6).
+  const shown = async (user: UserInfo) =>
+    (await api('POST', `/sessions/${sessionId}/needs/share-preview`, user, {})).needs;
+  await api('POST', `/sessions/${sessionId}/needs/consent`, alex, {
+    needIds: alexNeedIds,
+    sharedTexts: await shown(alex),
+  });
   console.log('  ✓ Alex consented');
-  const samConsent = await api('POST', `/sessions/${sessionId}/needs/consent`, sam, { needIds: samNeedIds });
+  const samConsent = await api('POST', `/sessions/${sessionId}/needs/consent`, sam, {
+    needIds: samNeedIds,
+    sharedTexts: await shown(sam),
+  });
   console.log(`  ✓ Sam consented (commonGroundReady: ${samConsent.commonGroundReady})`);
 
   // Get common ground
