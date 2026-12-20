@@ -3,7 +3,7 @@ title: Testing Patterns
 sidebar_position: 9
 description: "Analysis Date: 2026-03-11"
 created: 2026-03-11
-updated: 2026-05-07
+updated: 2026-12-20
 status: living
 ---
 # Testing Patterns
@@ -59,7 +59,7 @@ npm run test -- --coverage --workspace=backend
 
 ## Test File Organization
 
-**Location (key test files; 47 backend, 42 mobile total):**
+**Location (key test files; 81 backend, 70 mobile total):**
 - Backend: `src/__tests__/` directory alongside source code
   - `src/__tests__/prisma-schema.test.ts` - Schema validation
   - `src/routes/__tests__/reconciler.test.ts` - Route-specific tests
@@ -78,9 +78,17 @@ npm run test -- --coverage --workspace=backend
   - `src/screens/__tests__/PersonDetailScreen.test.tsx` - Screen tests
 - E2E: `e2e/tests/` flat with organized subdirectories
   - `e2e/tests/stage-2-empathy/reconciler/*.spec.ts` - Feature paths, with named fixtures driving outcomes: `user-b-partner-journey` (standard gaps detected), `reconciler-no-gaps` (PROCEED action), `reconciler-circuit-breaker` (forces refinement loop until safety circuit trips)
-  - `e2e/tests/two-browser-*.spec.ts` - Multi-user flows requiring two browser contexts (see `playwright.two-browser.config.ts`). Includes `two-browser-stage-2.spec.ts` for the current Stage 2 validation/Feedback Coach path, `two-browser-reconciler-offer-sharing-refinement.spec.ts` for OFFER_SHARING plus revision, and `two-browser-circuit-breaker.spec.ts` which verifies the infinite-refinement safety circuit trips on the 4th attempt
+  - `e2e/tests/two-browser-*.spec.ts` - Multi-user flows requiring two browser contexts (see `playwright.two-browser.config.ts`). Coverage includes:
+    - **Stage-specific**: `two-browser-stage-{0,1,2,3,4}.spec.ts` and `two-browser-stage-4-redesign.spec.ts`
+    - **Workflow**: `two-browser-full-flow.spec.ts`, `two-browser-smoke.spec.ts`
+    - **Reconciler**: `two-browser-reconciler-offer-sharing-refinement.spec.ts`, `two-browser-reconciler-offer-optional.spec.ts`
+    - **Safety**: `two-browser-circuit-breaker.spec.ts`
   - `e2e/tests/homepage.spec.ts`, `single-user-journey.spec.ts` - Top-level flows
-  - `e2e/helpers/stage-flows.ts` - Composite flow helpers with shared fixture messages (reduces test boilerplate)
+  - `e2e/helpers/` - Composite flow helpers and utilities:
+    - `index.ts` — Re-export barrel
+    - `session-builder.ts` — SessionBuilder class for multi-user scenarios
+    - `test-utils.ts` — General utilities (24KB)
+    - `two-browser-harness.ts` — Multi-browser test coordination
 
 **Naming:**
 - Backend: `*.test.ts` (single-test-per-file preferred)
@@ -106,6 +114,27 @@ testMatch: /two-browser-.*\.spec\.ts/  // Only multi-user specs
 **E2E timeouts** (configured in configs; higher than unit/integration):
 - Default global timeout: 15 minutes per test for AI-heavy flows (`timeout: 900000`) — e.g. Stage 2 needs ~13 AI interactions plus reconciler round-trips.
 - Individual `test.setTimeout(...)` calls further tighten or extend inside specs.
+
+## Characterization Tests (Phase 0: Pre-Chat-Modernization)
+
+Introduced to pin current behavior before major refactoring. These tests serve as regression detection and wire-protocol documentation:
+
+**Backend Characterization:**
+- Location: `backend/src/**/__tests__/*.characterization.test.ts`
+- Purpose: Wire protocol and side-effect boundaries for SSE streaming pipeline
+- Example: `backend/src/routes/__tests__/messages-stream-characterization.test.ts` (810 lines) — full pipeline state flow through message creation → AI response → cache updates
+- Pattern: Tests the exact sequence of events, metadata format, and state transitions during streaming
+
+**Mobile Characterization:**
+- Location: `mobile/src/**/__tests__/*.characterization.test.ts`
+- Purpose: Mirrors backend protocol via shared fixtures; validates hook contract
+- Example: `mobile/src/hooks/__tests__/useStreamingMessage.characterization.test.ts` (563 lines) — Hook state machine driven by backend wire protocol
+- Pattern: Consumes `@shared/testing/sse-fixtures` to simulate backend streaming; verifies hook handles events correctly
+
+**Shared Fixtures:**
+- Location: `shared/src/testing/sse-fixtures.ts`
+- Provides: `streamEventFixtures`, `streamMetadataFixtures` — reusable event shapes used by both backend and mobile characterization tests
+- Purpose: Ensures backend and mobile tests use identical wire-protocol definitions
 
 ## Test Structure
 
