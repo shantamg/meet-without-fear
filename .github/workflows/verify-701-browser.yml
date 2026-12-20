@@ -5,7 +5,7 @@ name: Verify PR 701 (lint, browser suites, refusal check)
 # lint, the two Playwright suites and the guide's refusal-test check
 # (docs/upstream/alpha-guide.md section 9). The setup steps are copied from
 # ci.yml at the same head. Mocked AI and the test sign-in bypass only: no
-# secrets, no real keys, a read-only token used by checkout alone, no deploy.
+# secrets, no real keys, no token (the code is fetched anonymously), no deploy.
 # It starts on a push to this one branch. The `gate` job fails the run, and
 # so nothing else runs, unless the branch is this one and both the pusher and
 # whoever started this attempt (a rerun included) are this desk's account
@@ -14,8 +14,8 @@ on:
   push:
     branches: [verify/701-browser]
 
-permissions:
-  contents: read
+# No permission at all: nothing here uses the GitHub token.
+permissions: {}
 
 defaults:
   run:
@@ -66,10 +66,29 @@ jobs:
             exit 1
           fi
 
-      - name: Checkout code
-        uses: actions/checkout@v6
-        with:
-          persist-credentials: false
+      # No actions/checkout and no token: the repository is public, so the
+      # exact commit of this run is fetched anonymously. (checkout with
+      # `persist-credentials: false` fails on the PR head's gitlink `mwf`,
+      # which has no .gitmodules: run 50586279657.) No submodule is fetched,
+      # as in ci.yml's default checkout.
+      - name: Fetch this commit anonymously (no token)
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ -z "$(ls -A .)" ] || fail "the workspace is not empty"
+          git init -q .
+          git -c credential.helper= fetch --quiet --no-tags --no-recurse-submodules --depth 1 \
+            https://github.com/shantamg/meet-without-fear.git "$EXPECTED_SHA"
+          git -c advice.detachedHead=false checkout --quiet --detach FETCH_HEAD
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$EXPECTED_SHA" ] || fail "checked out $head, expected $EXPECTED_SHA"
+          # git config exits 1 when nothing matches: no stored token (extraheader, or an include of a credentials file) in any scope.
+          rc=0; names="$(git config --name-only --get-regexp 'extraheader|^includeif\.')" || rc=$?
+          if [ "$rc" -eq 0 ]; then fail "a credential setting is in the git configuration: $names"; fi
+          [ "$rc" -eq 1 ] || fail "git config could not read the configuration (exit $rc)"
+          echo "checked out $head with no credential"
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -77,7 +96,7 @@ jobs:
           node-version-file: .node-version
           cache: 'npm'
           # setup-node defaults `token` to the GitHub token; this workflow
-          # gives the token to checkout alone.
+          # gives the token to nothing.
           token: ''
 
       - name: Install dependencies
@@ -142,10 +161,29 @@ jobs:
             exit 1
           fi
 
-      - name: Checkout code
-        uses: actions/checkout@v6
-        with:
-          persist-credentials: false
+      # No actions/checkout and no token: the repository is public, so the
+      # exact commit of this run is fetched anonymously. (checkout with
+      # `persist-credentials: false` fails on the PR head's gitlink `mwf`,
+      # which has no .gitmodules: run 50586279657.) No submodule is fetched,
+      # as in ci.yml's default checkout.
+      - name: Fetch this commit anonymously (no token)
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ -z "$(ls -A .)" ] || fail "the workspace is not empty"
+          git init -q .
+          git -c credential.helper= fetch --quiet --no-tags --no-recurse-submodules --depth 1 \
+            https://github.com/shantamg/meet-without-fear.git "$EXPECTED_SHA"
+          git -c advice.detachedHead=false checkout --quiet --detach FETCH_HEAD
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$EXPECTED_SHA" ] || fail "checked out $head, expected $EXPECTED_SHA"
+          # git config exits 1 when nothing matches: no stored token (extraheader, or an include of a credentials file) in any scope.
+          rc=0; names="$(git config --name-only --get-regexp 'extraheader|^includeif\.')" || rc=$?
+          if [ "$rc" -eq 0 ]; then fail "a credential setting is in the git configuration: $names"; fi
+          [ "$rc" -eq 1 ] || fail "git config could not read the configuration (exit $rc)"
+          echo "checked out $head with no credential"
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -153,7 +191,7 @@ jobs:
           node-version-file: .node-version
           cache: 'npm'
           # setup-node defaults `token` to the GitHub token; this workflow
-          # gives the token to checkout alone.
+          # gives the token to nothing.
           token: ''
 
       - name: Start PostgreSQL 18 (mwf-postgres)
@@ -302,10 +340,29 @@ jobs:
             exit 1
           fi
 
-      - name: Checkout code
-        uses: actions/checkout@v6
-        with:
-          persist-credentials: false
+      # No actions/checkout and no token: the repository is public, so the
+      # exact commit of this run is fetched anonymously. (checkout with
+      # `persist-credentials: false` fails on the PR head's gitlink `mwf`,
+      # which has no .gitmodules: run 50586279657.) No submodule is fetched,
+      # as in ci.yml's default checkout.
+      - name: Fetch this commit anonymously (no token)
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ -z "$(ls -A .)" ] || fail "the workspace is not empty"
+          git init -q .
+          git -c credential.helper= fetch --quiet --no-tags --no-recurse-submodules --depth 1 \
+            https://github.com/shantamg/meet-without-fear.git "$EXPECTED_SHA"
+          git -c advice.detachedHead=false checkout --quiet --detach FETCH_HEAD
+          head="$(git rev-parse HEAD)"
+          [ "$head" = "$EXPECTED_SHA" ] || fail "checked out $head, expected $EXPECTED_SHA"
+          # git config exits 1 when nothing matches: no stored token (extraheader, or an include of a credentials file) in any scope.
+          rc=0; names="$(git config --name-only --get-regexp 'extraheader|^includeif\.')" || rc=$?
+          if [ "$rc" -eq 0 ]; then fail "a credential setting is in the git configuration: $names"; fi
+          [ "$rc" -eq 1 ] || fail "git config could not read the configuration (exit $rc)"
+          echo "checked out $head with no credential"
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -313,7 +370,7 @@ jobs:
           node-version-file: .node-version
           cache: 'npm'
           # setup-node defaults `token` to the GitHub token; this workflow
-          # gives the token to checkout alone.
+          # gives the token to nothing.
           token: ''
 
       - name: Start PostgreSQL 18 (mwf-postgres)
