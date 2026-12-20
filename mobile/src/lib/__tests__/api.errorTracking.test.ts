@@ -23,76 +23,84 @@
  *   - that nothing in mobile/jest.setup.js replaces axios, lib/api or services/analytics (none was found), and that
  *     the real axios package loads under jest-expo (it is not in the preset's transformIgnorePatterns allow-list;
  *     the other tests of lib/api mock axios whole);
- *   - the "no token provider" test relies on running before any setTokenProvider call in this file: it asserts the
- *     SESSION_EXPIRED event, which the null-refresh branch also sends, so it cannot itself tell the two apart.
+ *   - that jest.isolateModules gives each test its own copy of lib/api and of axios under jest-expo, with the
+ *     Mixpanel mock still in place (no other mobile test isolates modules; if it does not, the "no token provider"
+ *     test can meet a provider left by another test and take the null-refresh branch, which sends the same event).
  *
- * The Mixpanel mock is the one analytics.invitation.test.ts uses. The tests share the module's token provider, which
- * cannot be unset, so the two that need none run first.
+ * The Mixpanel mock is the one analytics.invitation.test.ts uses. Each test loads a fresh lib/api, so the module's
+ * token provider (which cannot be unset) and the client's adapter never carry over from one test to the next. Both
+ * SESSION_EXPIRED cases use /accept, a route the backend registers; the stub answers whatever the path.
  */
-import { AxiosError, type AxiosAdapter } from 'axios';
+import type { AxiosAdapter } from 'axios';
 
 const mockTrack = jest.fn();
 jest.mock('../../services/mixpanel', () => ({ track: (...args: unknown[]) => mockTrack(...args) }));
 
-// eslint-disable-next-line import/first
-import { apiClient, get, post, setTokenProvider } from '../api';
+type Api = typeof import('../api');
 
 /** Synthetic, in the shape of a real invitation id (a version-7 UUID), so a fix that redacts UUIDs is recognised. */
 const INVITATION_ID = '01938f4e-7c1a-7b2c-9d3e-4f5a6b7c8d9e';
 
-/** The server answers every request with `status` (no network: the adapter is the transport). */
-const answerWith = (status: number): void => {
-  const adapter: AxiosAdapter = async config => {
-    throw new AxiosError(
-      `Request failed with status code ${status}`,
-      status >= 500 ? AxiosError.ERR_BAD_RESPONSE : AxiosError.ERR_BAD_REQUEST,
-      config,
-      null,
-      { status, statusText: String(status), headers: {}, config, data: {} },
-    );
-  };
-  apiClient.defaults.adapter = adapter;
+/**
+ * A fresh lib/api (no token provider yet) whose server answers every request with `status`. No network: the adapter
+ * is the transport, and its error is built with the axios copy that this lib/api uses.
+ */
+const freshApiAnswering = (status: number): Api => {
+  let api!: Api;
+  jest.isolateModules(() => {
+    /* eslint-disable @typescript-eslint/no-require-imports */
+    const { AxiosError } = require('axios') as typeof import('axios');
+    api = require('../api') as Api;
+    /* eslint-enable @typescript-eslint/no-require-imports */
+    const adapter: AxiosAdapter = async config => {
+      throw new AxiosError(
+        `Request failed with status code ${status}`,
+        status >= 500 ? AxiosError.ERR_BAD_RESPONSE : AxiosError.ERR_BAD_REQUEST,
+        config,
+        null,
+        { status, statusText: String(status), headers: {}, config, data: {} },
+      );
+    };
+    api.apiClient.defaults.adapter = adapter;
+  });
+  return api;
 };
 
 const tracked = (): string => JSON.stringify(mockTrack.mock.calls);
 
 describe('API error tracking sends Mixpanel no invitation id (M2)', () => {
-  const originalAdapter = apiClient.defaults.adapter;
-
   beforeEach(() => {
     mockTrack.mockClear();
   });
-  afterAll(() => {
-    apiClient.defaults.adapter = originalAdapter;
-  });
 
   it('a 500 on reading an invitation', async () => {
-    answerWith(500);
+    const api = freshApiAnswering(500);
 
-    await expect(get(`/invitations/${INVITATION_ID}`)).rejects.toBeDefined();
+    await expect(api.get(`/invitations/${INVITATION_ID}`)).rejects.toBeDefined();
 
     expect(mockTrack).toHaveBeenCalledWith('Error', expect.objectContaining({ error_type: 'api' }));
     expect(tracked()).not.toContain(INVITATION_ID);
   });
 
   it('a 401 with no token provider', async () => {
-    answerWith(401);
+    const api = freshApiAnswering(401);
+    expect(await api.getAuthToken()).toBeNull(); // no provider on this copy of the module
 
-    await expect(post(`/invitations/${INVITATION_ID}/accept`)).rejects.toBeDefined();
+    await expect(api.post(`/invitations/${INVITATION_ID}/accept`)).rejects.toBeDefined();
 
     expect(mockTrack).toHaveBeenCalledWith('Error', expect.objectContaining({ error_code: 'SESSION_EXPIRED' }));
     expect(tracked()).not.toContain(INVITATION_ID);
   });
 
   it('a 401 when the token refresh fails', async () => {
-    answerWith(401);
+    const api = freshApiAnswering(401);
     const getToken = jest.fn(async (options?: { forceRefresh?: boolean }): Promise<string | null> => {
       if (options?.forceRefresh) throw new Error('refresh failed');
       return null;
     });
-    setTokenProvider({ getToken });
+    api.setTokenProvider({ getToken });
 
-    await expect(post(`/invitations/${INVITATION_ID}/decline`)).rejects.toBeDefined();
+    await expect(api.post(`/invitations/${INVITATION_ID}/decline`)).rejects.toBeDefined();
 
     expect(getToken).toHaveBeenCalledWith({ forceRefresh: true });
     expect(mockTrack).toHaveBeenCalledWith('Error', expect.objectContaining({ error_code: 'TOKEN_REFRESH_FAILED' }));
@@ -100,12 +108,12 @@ describe('API error tracking sends Mixpanel no invitation id (M2)', () => {
   });
 
   it('a 401 when the session has expired', async () => {
-    answerWith(401);
+    const api = freshApiAnswering(401);
     const getToken = jest.fn(async (_options?: { forceRefresh?: boolean }): Promise<string | null> => null);
     const signOut = jest.fn(async () => undefined);
-    setTokenProvider({ getToken, signOut });
+    api.setTokenProvider({ getToken, signOut });
 
-    await expect(post(`/invitations/${INVITATION_ID}/resend`)).rejects.toBeDefined();
+    await expect(api.post(`/invitations/${INVITATION_ID}/accept`)).rejects.toBeDefined();
 
     // The provider's branch, not the no-provider one: the refresh was asked for and the sign-out ran.
     expect(getToken).toHaveBeenCalledWith({ forceRefresh: true });
