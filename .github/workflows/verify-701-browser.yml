@@ -1,9 +1,10 @@
-name: Verify PR 701 (lint, browser suites, refusal check)
+name: Verify PR 701 (browser suites)
 
 # Temporary. Lives only on the branch verify/701-browser (PR #701 head f3ba52a9
-# plus this one file) and is deleted with it. It runs what ci.yml does not:
-# lint, the two Playwright suites and the guide's refusal-test check
-# (docs/upstream/alpha-guide.md section 9). The setup steps are copied from
+# plus this one file) and is deleted with it. It runs the two Playwright
+# suites, which ci.yml does not. Lint and the guide's refusal-test check ran
+# from this file in runs 50586951899 and 50587662017 (995e6fb1 and before);
+# their jobs are removed here so that they are not run a third time. The setup steps are copied from
 # ci.yml at the same head. Mocked AI and the test sign-in bypass only: no
 # secrets, no real keys, no token (the code is fetched anonymously), no deploy.
 # It starts on a push to this one branch. The `gate` job fails the run, and
@@ -40,85 +41,6 @@ jobs:
             exit 1
           fi
 
-  lint:
-    name: Lint (npm run lint)
-    needs: gate
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    env:
-      NODE_ENV: test
-      TZ: UTC
-
-    steps:
-      # Repeated in every job: a rerun of one job or of the failed jobs does
-      # not run `gate` again.
-      - name: Refuse any other branch or account
-        env:
-          REF: ${{ github.ref }}
-          ACTOR: ${{ github.actor }}
-          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
-        run: |
-          echo "ref=$REF actor=$ACTOR triggering_actor=$TRIGGERING_ACTOR"
-          if [ "$REF" != "refs/heads/verify/701-browser" ] || [ "$ACTOR" != "slam-paws" ] \
-             || [ "$TRIGGERING_ACTOR" != "slam-paws" ]; then
-            echo "::error::refused: this workflow runs only on verify/701-browser, pushed and started by slam-paws"
-            exit 1
-          fi
-
-      # No actions/checkout and no token: the repository is public, so the
-      # exact commit of this run is fetched anonymously. (checkout with
-      # `persist-credentials: false` fails on the PR head's gitlink `mwf`,
-      # which has no .gitmodules: run 50586279657.) No submodule is fetched,
-      # as in ci.yml's default checkout.
-      - name: Fetch this commit anonymously (no token)
-        env:
-          EXPECTED_SHA: ${{ github.sha }}
-          GIT_TERMINAL_PROMPT: '0'
-        run: |
-          fail() { echo "::error::$1"; exit 1; }
-          [ -z "$(ls -A .)" ] || fail "the workspace is not empty"
-          git init -q .
-          git -c credential.helper= fetch --quiet --no-tags --no-recurse-submodules --depth 1 \
-            https://github.com/shantamg/meet-without-fear.git "$EXPECTED_SHA"
-          git -c advice.detachedHead=false checkout --quiet --detach FETCH_HEAD
-          head="$(git rev-parse HEAD)"
-          [ "$head" = "$EXPECTED_SHA" ] || fail "checked out $head, expected $EXPECTED_SHA"
-          # git config exits 1 when nothing matches: no stored token (extraheader, or an include of a credentials file) in any scope.
-          rc=0; names="$(git config --name-only --get-regexp 'extraheader|^includeif\.')" || rc=$?
-          if [ "$rc" -eq 0 ]; then fail "a credential setting is in the git configuration: $names"; fi
-          [ "$rc" -eq 1 ] || fail "git config could not read the configuration (exit $rc)"
-          echo "checked out $head with no credential"
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version-file: .node-version
-          cache: 'npm'
-          # setup-node defaults `token` to the GitHub token; this workflow
-          # gives the token to nothing.
-          token: ''
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Generate Prisma client
-        run: npm run prisma:generate --workspace=backend
-
-      - name: Lint (npm run lint)
-        run: |
-          mkdir -p "$RUNNER_TEMP/lint"
-          { node --version; npm --version; git rev-parse HEAD; } >"$RUNNER_TEMP/lint/versions.txt"
-          npm run lint 2>&1 | tee "$RUNNER_TEMP/lint/lint.log"
-
-      - name: Upload the lint log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: lint
-          path: ${{ runner.temp }}/lint
-          if-no-files-found: warn
-
   # The two Playwright suites, one job each. Postgres, the roles and the D0
   # check are ci.yml's steps; the e2e database is created the documented way
   # (docs/development/local-setup.md: run-baseline.sh --dev creates
@@ -134,7 +56,7 @@ jobs:
     # for it ("Playwright does not support chromium on ubuntu26.04-x64",
     # run 50586951899).
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -251,9 +173,27 @@ jobs:
       - name: Create the development databases, mwf_target_e2e among them (run-baseline.sh --dev)
         run: backend/scripts/target-shape/run-baseline.sh --dev --out "$RUNNER_TEMP/evidence/baseline-dev"
 
-      - name: Install Chromium for Playwright
+      # Not under the PR's Node 26: Playwright 1.59.1's installer stops for
+      # good at "extracting archive" on Node 26.15.0 (run 50587662017, both
+      # jobs; reproduced off the runner: Node 20, 22 and 24 finish in about
+      # 10 s). Only this step uses the runner image's own Node; the browsers
+      # land in ~/.cache/ms-playwright, where the tests, still on Node 26,
+      # find them. `--only-shell`: the configs set neither `headless` nor
+      # `channel`, so the tests use the headless shell.
+      - name: Install Chromium for Playwright (runner's own Node, not 26)
         working-directory: e2e
-        run: npx playwright install --with-deps chromium
+        timeout-minutes: 10
+        run: |
+          runner_node=/usr/local/bin/node
+          [ -x "$runner_node" ] || { echo "::error::no Node at $runner_node on this runner image"; exit 1; }
+          v="$("$runner_node" --version)"; echo "installer runs on Node $v (tests run on $(node --version))"
+          case "$v" in
+            v20.*|v22.*|v24.*) ;;
+            *) echo "::error::the runner's own Node is $v; the installer is known to work on 20, 22 and 24 only"; exit 1 ;;
+          esac
+          cli=../node_modules/@playwright/test/cli.js
+          [ -f "$cli" ] || { echo "::error::$cli not found"; exit 1; }
+          "$runner_node" "$cli" install --with-deps --only-shell chromium
 
       - name: Record versions
         run: |
@@ -303,285 +243,4 @@ jobs:
           path: |
             e2e/playwright-report
             e2e/test-results
-          if-no-files-found: warn
-
-  # The guide's worked example (docs/upstream/alpha-guide.md section 9): the
-  # named refusal test passes on the head; then, in this runner's checkout
-  # only, the has_shared_needs condition is deleted from the need_share
-  # policy, the migration is regenerated and the databases rebuilt, and the
-  # same test must FAIL. The job passes only if it does. The setup is ci.yml's
-  # `backend` job up to the golden templates. Nothing is committed or pushed.
-  refusal:
-    name: Refusal check (needs-share, "holds none of Bob")
-    needs: gate
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-
-    env:
-      NODE_ENV: test
-      TZ: UTC
-      DATABASE_URL: postgresql://mwf_user:mwf_password@127.0.0.1:5432/mwf_target_test
-      APP_DATABASE_URL: postgresql://mwf_app:mwf_app_dev@127.0.0.1:5432/mwf_target_test
-      AI_DATABASE_URL: postgresql://mwf_ai:mwf_ai_dev@127.0.0.1:5432/mwf_target_test
-      WORKER_DATABASE_URL: postgresql://mwf_worker:mwf_worker_dev@127.0.0.1:5432/mwf_target_test
-      AUTH_DATABASE_URL: postgresql://mwf_auth:mwf_auth_dev@127.0.0.1:5432/mwf_target_test
-      GOLDEN_DATABASE_URL: postgresql://mwf_user:mwf_password@127.0.0.1:5432/meet_without_fear
-      MWF_PG_CONTAINER: mwf-postgres
-
-    steps:
-      # Repeated in every job: a rerun of one job or of the failed jobs does
-      # not run `gate` again.
-      - name: Refuse any other branch or account
-        env:
-          REF: ${{ github.ref }}
-          ACTOR: ${{ github.actor }}
-          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
-        run: |
-          echo "ref=$REF actor=$ACTOR triggering_actor=$TRIGGERING_ACTOR"
-          if [ "$REF" != "refs/heads/verify/701-browser" ] || [ "$ACTOR" != "slam-paws" ] \
-             || [ "$TRIGGERING_ACTOR" != "slam-paws" ]; then
-            echo "::error::refused: this workflow runs only on verify/701-browser, pushed and started by slam-paws"
-            exit 1
-          fi
-
-      # No actions/checkout and no token: the repository is public, so the
-      # exact commit of this run is fetched anonymously. (checkout with
-      # `persist-credentials: false` fails on the PR head's gitlink `mwf`,
-      # which has no .gitmodules: run 50586279657.) No submodule is fetched,
-      # as in ci.yml's default checkout.
-      - name: Fetch this commit anonymously (no token)
-        env:
-          EXPECTED_SHA: ${{ github.sha }}
-          GIT_TERMINAL_PROMPT: '0'
-        run: |
-          fail() { echo "::error::$1"; exit 1; }
-          [ -z "$(ls -A .)" ] || fail "the workspace is not empty"
-          git init -q .
-          git -c credential.helper= fetch --quiet --no-tags --no-recurse-submodules --depth 1 \
-            https://github.com/shantamg/meet-without-fear.git "$EXPECTED_SHA"
-          git -c advice.detachedHead=false checkout --quiet --detach FETCH_HEAD
-          head="$(git rev-parse HEAD)"
-          [ "$head" = "$EXPECTED_SHA" ] || fail "checked out $head, expected $EXPECTED_SHA"
-          # git config exits 1 when nothing matches: no stored token (extraheader, or an include of a credentials file) in any scope.
-          rc=0; names="$(git config --name-only --get-regexp 'extraheader|^includeif\.')" || rc=$?
-          if [ "$rc" -eq 0 ]; then fail "a credential setting is in the git configuration: $names"; fi
-          [ "$rc" -eq 1 ] || fail "git config could not read the configuration (exit $rc)"
-          echo "checked out $head with no credential"
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version-file: .node-version
-          cache: 'npm'
-          # setup-node defaults `token` to the GitHub token; this workflow
-          # gives the token to nothing.
-          token: ''
-
-      - name: Start PostgreSQL 18 (mwf-postgres)
-        run: |
-          image="$(sed -n 's/^DB_BASE_IMAGE=//p' infra/aws/images.env.example)"
-          docker run -d --name mwf-postgres \
-            -e POSTGRES_USER=mwf_user -e POSTGRES_PASSWORD=mwf_password \
-            -e POSTGRES_DB=meet_without_fear \
-            -p 127.0.0.1:5432:5432 "$image"
-
-      - name: Put a podman shim on PATH
-        run: |
-          mkdir -p "$RUNNER_TEMP/bin"
-          printf '#!/bin/sh\nexec docker "$@"\n' >"$RUNNER_TEMP/bin/podman"
-          chmod +x "$RUNNER_TEMP/bin/podman"
-          echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Generate Prisma client
-        run: npm run prisma:generate --workspace=backend
-
-      - name: Wait for PostgreSQL
-        run: |
-          for _ in $(seq 1 60); do
-            docker exec mwf-postgres pg_isready -h 127.0.0.1 -U mwf_user -d meet_without_fear && exit 0
-            sleep 1
-          done
-          docker logs mwf-postgres; exit 1
-
-      - name: Create cluster roles (infra/aws/roles.sql, development passwords)
-        run: |
-          docker exec -i mwf-postgres psql -X -v ON_ERROR_STOP=1 -U mwf_user -d meet_without_fear \
-            -v migrator_password=mwf_migrator_dev -v app_password=mwf_app_dev \
-            -v ai_password=mwf_ai_dev -v worker_password=mwf_worker_dev \
-            -v ops_password=mwf_ops_dev -v auth_password=mwf_auth_dev \
-            <infra/aws/roles.sql
-          docker exec -i mwf-postgres psql -X -v ON_ERROR_STOP=1 -U mwf_user -d meet_without_fear \
-            <backend/scripts/d0-check.sql
-
-      - name: Assert D0 (no mwf_* role but mwf_user is SUPERUSER or BYPASSRLS)
-        run: |
-          sql="$(sed -n '/AS d0_violation/,$p' backend/scripts/d0-check.sql)"
-          [ -n "$sql" ] || { echo "::error::D0 query not found in d0-check.sql (anchor 'AS d0_violation')"; exit 1; }
-          violations="$(printf '%s\n' "$sql" \
-            | docker exec -i mwf-postgres psql -X -At -v ON_ERROR_STOP=1 -U mwf_user -d meet_without_fear)"
-          if [ -n "$violations" ]; then
-            echo "::error::D0 violated: $violations"; exit 1
-          fi
-          echo "D0 ok"
-
-      - name: Baseline gate (run-baseline.sh --as-migrator)
-        run: backend/scripts/target-shape/run-baseline.sh ts7_ci_gate --as-migrator --out "$RUNNER_TEMP/refusal/ts7c"
-
-      - name: Create the test database (mwf_target_test)
-        run: |
-          docker exec mwf-postgres psql -X -v ON_ERROR_STOP=1 -U mwf_user -d postgres \
-            -c "CREATE DATABASE mwf_target_test OWNER mwf_migrator"
-          cd backend
-          DATABASE_URL=postgresql://mwf_migrator:mwf_migrator_dev@127.0.0.1:5432/mwf_target_test \
-            npx prisma migrate deploy
-
-      - name: Build the golden templates (mwf_tfx_*)
-        working-directory: backend
-        run: |
-          for f in src/testing/golden/__fixtures__/target/*.json; do
-            npx tsx src/testing/golden/cli.ts build "$(basename "$f" .json)"
-          done
-          npx tsx src/testing/golden/cli.ts list
-
-      # 1. On the head as it is: the named test must run and pass.
-      - name: Refusal test on the unchanged head (expect PASS)
-        working-directory: backend
-        run: |
-          out="$RUNNER_TEMP/refusal"; mkdir -p "$out"
-          set +e
-          npm run test:db -- needs-share.target -t "holds none of Bob" \
-            --json --outputFile="$out/before.json" 2>&1 | tee "$out/before.log"
-          st=("${PIPESTATUS[@]}")
-          set -e
-          [ "${st[1]}" -eq 0 ] || { echo "::error::tee failed"; exit 1; }
-          rc="${st[0]}"
-          echo "before (named command): exit $rc" | tee "$out/summary.txt"
-          jq -r '"before (named command): passed \(.numPassedTests), failed \(.numFailedTests), pending \(.numPendingTests)"' \
-            "$out/before.json" | tee -a "$out/summary.txt"
-          named="$(jq -r '[.testResults[].assertionResults[] | select(.title | contains("holds none of Bob")) | .status] | join(",")' "$out/before.json")"
-          echo "before (named command): named test status: $named" | tee -a "$out/summary.txt"
-          if [ "$rc" -ne 0 ] || [ "$named" != "passed" ]; then
-            echo "::error::the named test did not pass on the unchanged head"; exit 1
-          fi
-
-      # A second reading, recorded and never deciding the job: the whole file.
-      # With -t the earlier tests of the file, in which Bob shares, are
-      # skipped, so the named command alone may read an empty fixture.
-      - name: Whole test file on the unchanged head (recorded only)
-        working-directory: backend
-        run: |
-          out="$RUNNER_TEMP/refusal"
-          set +e
-          npm run test:db -- needs-share.target \
-            --json --outputFile="$out/before-whole-file.json" 2>&1 | tee "$out/before-whole-file.log"
-          rc="${PIPESTATUS[0]}"
-          echo "before (whole file): exit $rc" | tee -a "$out/summary.txt"
-          jq -r '"before (whole file): passed \(.numPassedTests), failed \(.numFailedTests), pending \(.numPendingTests)", (.testResults[].assertionResults[] | "before (whole file): \(.status): \(.title)")' \
-            "$out/before-whole-file.json" | tee -a "$out/summary.txt" \
-            || echo "before (whole file): no readable result file" | tee -a "$out/summary.txt"
-          exit 0
-
-      # 2. The mutation, in this checkout only.
-      - name: Delete the has_shared_needs condition from the need_share policy (trailer.sql)
-        run: |
-          f=backend/scripts/target-shape/trailer.sql
-          needle=' AND app.has_shared_needs(session_id)'
-          n="$(grep -cF -- "$needle" "$f" || true)"
-          [ "$n" -eq 1 ] || { echo "::error::expected the condition on exactly 1 line of trailer.sql, found $n"; exit 1; }
-          sed -i 's/ AND app\.has_shared_needs(session_id)//' "$f"
-          if grep -qF -- "$needle" "$f"; then echo "::error::the condition is still in trailer.sql"; exit 1; fi
-          git diff --stat
-          git diff -- "$f" | tee "$RUNNER_TEMP/refusal/mutation.diff"
-
-      # 3. Regenerate and rebuild as the guide's section 9 says. The rebuild
-      # script prints each step's exit code and goes on, so its output is read
-      # here: the baseline deploy and every template build must report rc=0.
-      - name: Regenerate the migration and rebuild the databases and templates
-        run: |
-          out="$RUNNER_TEMP/refusal"
-          (cd backend && npx tsx scripts/gen-target-migration.ts) 2>&1 | tee "$out/regenerate.log"
-          (cd backend && npx tsx scripts/gen-target-migration.ts --check) 2>&1 | tee -a "$out/regenerate.log"
-          git diff --stat | tee "$out/after-regenerate.stat"
-          bash backend/scripts/target-shape/rebuild-shared-dbs.sh "$PWD" "$out/rebuild" 2>&1 | tee "$out/rebuild.log"
-          grep -qx 'dev rc=0' "$out/rebuild.log" || { echo "::error::rebuild: run-baseline.sh --dev did not report rc=0"; cat "$out/rebuild/dev.log" || true; exit 1; }
-          grep -qx 'tfx NEEDS_CONFIRMED rc=0' "$out/rebuild.log" || { echo "::error::rebuild: the NEEDS_CONFIRMED template did not build"; exit 1; }
-          if grep -E '^tfx .* rc=' "$out/rebuild.log" | grep -vE ' rc=0$'; then
-            echo "::error::rebuild: a golden template build failed"; exit 1
-          fi
-
-      - name: The rebuilt test database and NEEDS_CONFIRMED template carry the mutated policy
-        run: |
-          out="$RUNNER_TEMP/refusal"; : >"$out/policy-after.txt"
-          for db in mwf_target_test mwf_tfx_needs_confirmed; do
-            qual="$(docker exec mwf-postgres psql -X -At -v ON_ERROR_STOP=1 -U mwf_user -d "$db" \
-              -c "select qual from pg_policies where tablename = 'need_share' and policyname = 'app_select'")"
-            echo "$db: $qual" | tee -a "$out/policy-after.txt"
-            [ -n "$qual" ] || { echo "::error::policy app_select on need_share not found in $db"; exit 1; }
-            if grep -q 'has_shared_needs' <<<"$qual"; then
-              echo "::error::$db still has the has_shared_needs condition"; exit 1
-            fi
-          done
-
-      - name: Whole test file after the mutation (recorded only)
-        working-directory: backend
-        run: |
-          out="$RUNNER_TEMP/refusal"
-          set +e
-          npm run test:db -- needs-share.target \
-            --json --outputFile="$out/after-whole-file.json" 2>&1 | tee "$out/after-whole-file.log"
-          rc="${PIPESTATUS[0]}"
-          echo "after (whole file): exit $rc" | tee -a "$out/summary.txt"
-          jq -r '"after (whole file): passed \(.numPassedTests), failed \(.numFailedTests), pending \(.numPendingTests)", (.testResults[].assertionResults[] | "after (whole file): \(.status): \(.title)")' \
-            "$out/after-whole-file.json" | tee -a "$out/summary.txt" \
-            || echo "after (whole file): no readable result file" | tee -a "$out/summary.txt"
-          exit 0
-
-      # 4. The same command again. The job passes only if jest exits non-zero
-      # AND the named test itself failed on its assertion (rows where none
-      # were expected). A setup error, a SQL error or a timeout is not that
-      # failure and fails the job.
-      - name: Refusal test after the mutation (expect FAIL on its assertion)
-        working-directory: backend
-        run: |
-          out="$RUNNER_TEMP/refusal"
-          set +e
-          npm run test:db -- needs-share.target -t "holds none of Bob" \
-            --json --outputFile="$out/after.json" 2>&1 | tee "$out/after.log"
-          st=("${PIPESTATUS[@]}")
-          set -e
-          [ "${st[1]}" -eq 0 ] || { echo "::error::tee failed"; exit 1; }
-          rc="${st[0]}"
-          echo "after (named command): exit $rc" | tee -a "$out/summary.txt"
-          jq -r '"after (named command): passed \(.numPassedTests), failed \(.numFailedTests), pending \(.numPendingTests)"' \
-            "$out/after.json" | tee -a "$out/summary.txt"
-          named="$(jq -r '[.testResults[].assertionResults[] | select(.title | contains("holds none of Bob")) | .status] | join(",")' "$out/after.json")"
-          echo "after (named command): named test status: $named" | tee -a "$out/summary.txt"
-          jq -r '.testResults[].assertionResults[] | select(.title | contains("holds none of Bob")) | .failureMessages[]
-                 | gsub("\u001b\\[[0-9;]*m"; "")' "$out/after.json" >"$out/after-failure-message.txt"
-          cat "$out/after-failure-message.txt"
-          if [ "$rc" -ne 0 ] && [ "$named" = "failed" ] \
-             && grep -qF 'expect(received).toEqual(expected)' "$out/after-failure-message.txt" \
-             && grep -q 'user_id' "$out/after-failure-message.txt"; then
-            echo "RESULT: the named test fails on its assertion once the condition is removed" | tee -a "$out/summary.txt"
-          else
-            echo "RESULT: the named test did NOT fail on its assertion after the mutation (exit $rc, status: ${named:-none})" | tee -a "$out/summary.txt"
-            echo "::error::the refusal test did not fail on its assertion after the has_shared_needs condition was removed"
-            exit 1
-          fi
-
-      - name: Save the PostgreSQL log
-        if: always()
-        run: |
-          mkdir -p "$RUNNER_TEMP/refusal"
-          docker logs mwf-postgres >"$RUNNER_TEMP/refusal/mwf-postgres.log" 2>&1 || true
-
-      - name: Upload the refusal-check evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: refusal-check
-          path: ${{ runner.temp }}/refusal
           if-no-files-found: warn
