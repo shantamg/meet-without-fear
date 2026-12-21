@@ -18,6 +18,7 @@ outside the temporary folder.
 Set CLEAR_STALE_LOCKS_SCRIPT to run the same tests against another copy of the
 scripts folder.
 """
+import hashlib
 import json
 import os
 import re
@@ -542,151 +543,151 @@ class NothingElseIsRemoved(CleanupFixture):
                     self.assertTrue(path.exists(), path)
 
 
+MAIN_HEALTH = Path(__file__).resolve().parent / "fixtures" / "bot-health-check.main-321365d3.sh.txt"
+MAIN_HEALTH_BLOB = "233b83fb"   # git's id of bot-health-check.sh at main 321365d3
+
+# Fixed answers, so that two runs seconds apart can be compared character for character.
+FIXED_TOOLS = {
+    "free": "printf '%s\\n' '       total used free' 'Mem:   8000 2000 6000'",
+    "df": "printf '%s\\n' 'Filesystem Size Used Avail Use% Mounted' '/dev/root 58G 30G 28G 52% /'",
+    "ps": "exit 0",
+    "swapon": "echo swap",
+}
+
+
 class HealthReport(CleanupFixture):
-    def _report(self):
+    HEALTH = SCRIPT.parent / "bot-health-check.sh"
+
+    def _payload(self):
         sent = sorted(self.spy_dir.glob("curl-args-*"))
         self.assertEqual(len(sent), 1, "the health report was not sent exactly once")
         args = sent[0].read_bytes().decode().split("\0")
         sent[0].unlink()
-        return json.loads(args[args.index("-d") + 1])["text"]
+        return args[args.index("-d") + 1]
 
-    def test_report_is_sent_with_the_numbers_for_what_accumulates(self):
-        active = self.tmp / "active"
-        self.env["ACTIVE_DIR"] = str(active)
-        for name in ("agent-1", "agent-2", "_archived/agent-3"):
-            (active / name).mkdir(parents=True)
-            (active / name / "stream.log").write_text("x" * 5000)
-        (active / "README.md").write_text("x")
-        for name in ("claimed-a.txt", "claimed-b.txt", "waiting-human-1.txt"):
-            (self.state / "claims" / name).write_text("")
-        old_log = self.tmp / "logs" / "dm-reply-1.log"
-        old_log.write_text("x")
-        self.set_age(old_log, 9 * 24)
+    def _report(self):
+        return json.loads(self._payload())["text"]
 
-        self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
+    # ── the same report as main ────────────────────────────────────────────
+    def _main_script(self):
+        data = MAIN_HEALTH.read_bytes()
+        blob = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+        self.assertTrue(blob.startswith(MAIN_HEALTH_BLOB), "the copy of main's script was edited")
+        d = self.tmp / "main-scripts"
+        (d / "lib").mkdir(parents=True)
+        (d / "bot-health-check.sh").write_bytes(data)
+        shutil.copy(SCRIPT.parent / "lib" / "config.sh", d / "lib" / "config.sh")
+        return d / "bot-health-check.sh"
 
-        text = self._report()
-        self.assertIn("Bot Health Check", text)
-        self.assertRegex(text, r"Memory: \d+% \| Disk: \d+%")
-        self.assertRegex(text, r"Agent folders: 2 entries, \d+K")
-        self.assertRegex(text, r"Archived agents: 1 entries, \d+K")
-        self.assertRegex(text, r"Claims folder: 3 entries, \d+K")
-        self.assertRegex(text, r"State folder: 1 entries, \d+K")
-        self.assertRegex(text, r"Bot temp files in /tmp: \d+ entries, \d+K")
-        self.assertRegex(text, r"Log folder: \d+ entries, \d+K")
-        self.assertTrue(old_log.is_file(), "an old log was deleted")
-        self.assertEqual(self.rm_targets(), [])
-        self.assert_rm_only_single_files()
+    def _layouts(self):
+        logs, claims = self.tmp / "logs", self.state / "claims"
+
+        def ordinary():
+            for n in ("check-github.log", "git-pull.log", "dm-reply-1.log", "review-pr-2.log", "old.log.1.gz"):
+                (logs / n).write_text("line\n" * 50)
+            (logs / "sub").mkdir()
+            (logs / "sub" / "nested.log").write_text("x" * 9000)
+            for n in ("claimed-C1-1.txt", "claimed-gh-2.txt", "waiting-human-3.txt", "cooldown-4.txt"):
+                (claims / n).write_text("")
+            (claims / "deep").mkdir()
+            (claims / "deep" / "claimed-deep.txt").write_text("")
+
+        def empty():
+            pass
+
+        def many():
+            for n in range(700):
+                (logs / f"ws-bug-fix-issue-{n}.log").write_text("x" * (n % 7 * 1000))
+            for n in range(520):
+                (claims / f"claimed-C1-{n}.txt").write_text("")
+
+        def spaces():
+            for n in ("a b.log", " leading.log", "trailing .log", "tab\there.log"):
+                (logs / n).write_text("x" * 5000)
+            for n in ("claimed-a b.txt", "claimed- .txt", "not claimed.txt"):
+                (claims / n).write_text("")
+
+        return {"ordinary": ordinary, "empty": empty, "many files": many, "names with spaces": spaces}
+
+    def _run_and_read(self, script):
+        proc = self.run_cleanup(script=script)
+        payload = self._payload()
         log = (self.tmp / "logs" / "bot-health-check.log").read_text()
-        self.assertIn("Accumulating: Agent folders: 2 entries", log)
-        self.assertIn("=== Bot health check complete ===", log)
+        log = re.sub(r"(?m)^\[[^\]]*\] ", "", log)   # the date stamp at the start of each line
+        return {"payload": payload, "log": log, "stderr": proc.stderr, "curl": self.calls("curl")}
 
-    def test_missing_agent_folder_reads_missing(self):
-        self.env["ACTIVE_DIR"] = str(self.tmp / "no-such-folder")
-        self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
-        text = self._report()
-        self.assertIn("Agent folders: missing", text)
-        self.assertIn("Archived agents: missing", text)
+    def test_report_and_payload_are_the_same_as_main_on_identical_folders(self):
+        main = self._main_script()
+        bin_dir = Path(self.env["PATH"].split(":")[0])
+        for name, body in FIXED_TOOLS.items():
+            (bin_dir / name).write_text("#!/bin/bash\n" + body + "\n")
+            (bin_dir / name).chmod(0o755)
+        logs = self.tmp / "logs"
+        saved = self.tmp / "saved"
+        for label, build in self._layouts().items():
+            with self.subTest(layout=label):
+                for d in (logs, self.state):
+                    shutil.rmtree(d)
+                (self.state / "claims").mkdir(parents=True)
+                logs.mkdir()
+                build()
+                if saved.exists():
+                    shutil.rmtree(saved)
+                shutil.copytree(logs, saved / "logs", symlinks=True)
+                shutil.copytree(self.state, saved / "state", symlinks=True)
+                seen = {}
+                for who, script in (("main", main), ("head", self.HEALTH)):
+                    for d, name in ((logs, "logs"), (self.state, "state")):
+                        shutil.rmtree(d)
+                        shutil.copytree(saved / name, d, symlinks=True)
+                    seen[who] = self._run_and_read(script)
+                text = json.loads(seen["main"]["payload"])["text"]
+                self.assertRegex(text, r"Logs: \S+ \(\d+ files\) \| Claims: \d+$")
+                if label == "many files":
+                    self.assertIn("Claim directory growing large: 520 files", text)
+                    self.assertIn("Logs: ", text)
+                self.assertEqual(seen["head"], seen["main"])
 
-    def test_linked_root_counts_the_same_as_the_direct_path(self):
-        real = self.tmp / "real-active"
-        (real / "agent-1").mkdir(parents=True)
-        (real / "agent-1" / "stream.log").write_text("x" * 5000)
-        link = self.tmp / "active-link"
-        link.symlink_to(real)
-        seen = {}
-        for label, path in (("direct", real), ("linked", link)):
-            self.env["ACTIVE_DIR"] = str(path)
-            self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
-            seen[label] = re.search(r"Agent folders: ([^|]+) \|", self._report()).group(1)
-        self.assertRegex(seen["direct"], r"^1 entries, [1-9]\d*K$")
-        self.assertEqual(seen["linked"], seen["direct"])
-
-    def test_links_inside_a_counted_folder_are_not_followed(self):
-        big = self.tmp / "big-elsewhere"
-        big.mkdir()
-        (big / "blob").write_text("x" * 400000)
-        (self.state / "claims" / "claimed-link.txt").symlink_to(big)
-        self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
-        entries, size = re.search(r"Claims folder: (\d+) entries, (\d+)K", self._report()).groups()
-        self.assertEqual(entries, "1")
-        self.assertLess(int(size), 100)
+    # ── the three differences from main ────────────────────────────────────
+    def test_nothing_is_deleted(self):
+        logs = self.tmp / "logs"
+        old = [logs / "dm-reply-1.log", logs / "review-pr-2.log", logs / "x.log.gz"]
+        for f in old:
+            f.write_text("x")
+            self.set_age(f, 20 * 24)
+        self.run_cleanup(script=self.HEALTH)
+        self._report()
+        for f in old:
+            self.assertTrue(f.is_file(), f)
+        self.assertEqual(self.rm_targets(), [])
+        self.assertEqual(self.calls("git"), [])
+        self.assert_rm_only_single_files()
+        self.assertIn("=== Bot health check complete ===", (logs / "bot-health-check.log").read_text())
 
     def test_missing_claims_folder_is_reported_and_the_check_completes(self):
         shutil.rmtree(self.state / "claims")
-        self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
-        text = self._report()
-        self.assertIn("Claims folder: missing", text)
-        self.assertIn("Claims: missing", text)
+        self.run_cleanup(script=self.HEALTH)
+        self.assertRegex(self._report(), r"\| Claims: missing$")
         self.assertFalse((self.state / "claims").exists())
-        self.assertIn("=== Bot health check complete ===", (self.tmp / "logs" / "bot-health-check.log").read_text())
+        log = (self.tmp / "logs" / "bot-health-check.log").read_text()
+        self.assertIn("Claim files: missing", log)
+        self.assertIn("=== Bot health check complete ===", log)
 
-    def test_missing_state_folder_is_reported_and_the_check_completes(self):
+    def test_missing_state_folder_does_not_end_the_check(self):
         shutil.rmtree(self.state)
-        self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
-        text = self._report()
-        self.assertIn("State folder: missing", text)
-        self.assertIn("Claims folder: missing", text)
+        self.run_cleanup(script=self.HEALTH)
+        self.assertRegex(self._report(), r"\| Claims: missing$")
 
     def test_missing_log_folder_is_reported_and_the_check_completes(self):
         logs = self.tmp / "logs"
         shutil.rmtree(logs)
-        proc = self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
+        proc = self.run_cleanup(script=self.HEALTH)
         text = self._report()
-        self.assertIn(f"Log folder missing: {logs}", text)
-        self.assertIn("Log folder: missing", text)
-        self.assertEqual(text.count("Log folder missing"), 1)
-        self.assertIn(f"log folder missing: {logs}", proc.stderr)
+        self.assertEqual(text.count(f"Log folder missing: {logs}"), 1)
+        self.assertIn("Logs: missing (0 files)", text)
+        self.assertEqual(proc.stderr.count(f"log folder missing: {logs}"), 1)
         self.assertFalse(logs.exists(), "the script created the log folder")
         self.assertEqual(self.rm_targets(), [])
-
-
-    # ── one way of counting ────────────────────────────────────────────────
-    def _fields(self, text):
-        return {k: re.search(k + r": ([^|\n]+?)(?: \||\n|$)", text).group(1)
-                for k in ("Logs", "Claims", "Log folder", "Claims folder")}
-
-    def test_linked_log_and_claims_folders_count_the_same_as_direct(self):
-        logs = self.tmp / "logs"
-        (logs / "a.log").write_text("x" * 5000)
-        (logs / "b.log").write_text("x" * 5000)
-        (self.state / "claims" / "claimed-C123-123.456.txt").write_text("")
-        health_log = logs / "bot-health-check.log"
-        seen = {}
-        for label in ("direct", "linked"):
-            if label == "linked":
-                for name, real in (("logs-link", logs), ("claims-link", self.state / "claims")):
-                    (self.tmp / name).symlink_to(real)
-                self.env["BOT_LOG_DIR"] = str(self.tmp / "logs-link")
-                self.env["CLAIMS_DIR"] = str(self.tmp / "claims-link")
-            health_log.write_text("")
-            self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
-            seen[label] = self._fields(self._report())
-        self.assertRegex(seen["direct"]["Logs"], r"^3 entries, [1-9]\d*K$")
-        self.assertEqual(seen["direct"]["Log folder"], seen["direct"]["Logs"])
-        self.assertEqual(seen["direct"]["Claims"], "1")
-        self.assertRegex(seen["direct"]["Claims folder"], r"^1 entries, ")
-        self.assertEqual(seen["linked"], seen["direct"])
-
-    def test_a_name_with_a_newline_counts_once(self):
-        claims = self.state / "claims"
-        (claims / "claimed-a\nb.txt").write_text("")
-        (claims / "claimed-two words.txt").write_text("")
-        self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
-        fields = self._fields(self._report())
-        self.assertEqual(fields["Claims"], "2")
-        self.assertRegex(fields["Claims folder"], r"^2 entries, ")
-
-    @unittest.skipIf(os.geteuid() == 0, "root can list any folder")
-    def test_unreadable_folder_reads_unreadable(self):
-        claims = self.state / "claims"
-        (claims / "claimed-a.txt").write_text("")
-        claims.chmod(0)
-        self.addCleanup(claims.chmod, 0o755)
-        self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
-        fields = self._fields(self._report())
-        self.assertEqual(fields["Claims"], "unreadable")
-        self.assertEqual(fields["Claims folder"], "unreadable")
 
     @unittest.skipIf(os.geteuid() == 0, "root can write anywhere")
     def test_failed_log_write_is_said_once_on_stderr_and_in_the_report(self):
@@ -701,7 +702,7 @@ class HealthReport(CleanupFixture):
                     logs.chmod(0o755)
                     health_log.write_text("")
                     health_log.chmod(0o444)
-                proc = self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
+                proc = self.run_cleanup(script=self.HEALTH)
                 text = self._report()
                 self.assertEqual(text.count(f"Log not writable: {health_log}"), 1, text)
                 self.assertEqual(proc.stderr.count(f"log not writable: {health_log}"), 1, proc.stderr)
@@ -709,9 +710,9 @@ class HealthReport(CleanupFixture):
                 self.assertEqual(oct(logs.stat().st_mode & 0o777), "0o555" if label == "read-only folder" else "0o755")
 
     def test_no_warning_when_the_log_is_written(self):
-        proc = self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
+        proc = self.run_cleanup(script=self.HEALTH)
         self.assertNotIn("not writable", self._report())
-        self.assertNotIn("not writable", proc.stderr)
+        self.assertEqual(proc.stderr, "")
 
 
 class StaticChecks(unittest.TestCase):

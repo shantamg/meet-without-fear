@@ -25,29 +25,6 @@ log() {
 }
 alert() { ALERTS="${ALERTS}${NL}$1"; log "ALERT: $1"; }
 
-# The one way this script counts. Prints how many entries directly inside
-# folder $1 have a name matching $2, or "missing" when the folder is not there,
-# or "unreadable" when it cannot be listed. The folder $1 names is resolved
-# once, so a link to a folder counts that folder's entries; links found inside
-# it are counted as entries and never followed. One mark per entry, so a name
-# with a newline in it counts once.
-count_entries() {
-  local ROOT MARKS
-  [ -n "$1" ] && ROOT=$(realpath -e -- "$1" 2>/dev/null) && [ -d "$ROOT" ] || { echo "missing"; return 0; }
-  MARKS=$(find "$ROOT" -mindepth 1 -maxdepth 1 -name "$2" -printf '.' 2>/dev/null) || { echo "unreadable"; return 0; }
-  echo "${#MARKS}"
-}
-
-# "<count> entries, <size>" for the same entries, or "missing" / "unreadable".
-tally() {
-  local COUNT ROOT SIZE
-  COUNT=$(count_entries "$1" "$2")
-  case "$COUNT" in missing|unreadable) echo "$COUNT"; return 0 ;; esac
-  ROOT=$(realpath -e -- "$1" 2>/dev/null) || true
-  SIZE=$(find "$ROOT" -mindepth 1 -maxdepth 1 -name "$2" -exec du -sck {} + 2>/dev/null | awk '$2 == "total" { kb += $1 } END { printf "%dK", kb }' || true)
-  echo "${COUNT} entries, ${SIZE:-0K}"
-}
-
 log "=== Bot health check starting ==="
 
 # ---------------------------------------------------------------------------
@@ -110,10 +87,16 @@ ZOMBIES=$(ps aux 2>/dev/null | awk '$8 == "Z"' | wc -l)
 [ "$ZOMBIES" -gt 0 ] && alert "$ZOMBIES zombie process(es) detected"
 
 # ---------------------------------------------------------------------------
-# 4. Log folder (nothing is deleted here; logrotate rotates /var/log/slam-bot/*.log)
+# 4. Log folder (nothing is deleted here)
 # ---------------------------------------------------------------------------
-LOG_TALLY=$(tally "$LOGDIR" "*")
-log "Log dir: $LOG_TALLY"
+if [ -d "$LOGDIR" ]; then
+  LOG_SIZE=$(du -sh "$LOGDIR" 2>/dev/null | awk '{print $1}')
+  LOG_COUNT=$(find "$LOGDIR" -type f | wc -l)
+else
+  LOG_SIZE="missing"
+  LOG_COUNT=0
+fi
+log "Log dir: $LOG_SIZE across $LOG_COUNT files"
 
 # ---------------------------------------------------------------------------
 # 5. (Worktree cleanup removed: this script leaves git worktrees, their
@@ -180,20 +163,14 @@ fi
 # ---------------------------------------------------------------------------
 # 9. Claim file report
 # ---------------------------------------------------------------------------
-CLAIM_COUNT=$(count_entries "$CLAIMS_DIR" "claimed-*.txt")
-log "Claim files: $CLAIM_COUNT"
-[ "$CLAIM_COUNT" -gt 500 ] 2>/dev/null && alert "Claim directory growing large: $CLAIM_COUNT files"
-
-# ---------------------------------------------------------------------------
-# 10. What accumulates (read-only; nothing in the bot's housekeeping deletes these)
-# ---------------------------------------------------------------------------
-AGENT_TALLY=$(tally "$ACTIVE_DIR" "agent-*")
-ARCHIVE_TALLY=$(tally "$ACTIVE_DIR/_archived" "agent-*")
-CLAIMS_TALLY=$(tally "$CLAIMS_DIR" "*")
-STATE_TALLY=$(tally "$BOT_STATE_DIR" "*")
-TMP_TALLY=$(tally /tmp "${LOCK_PREFIX##*/}-*")
-ACCUMULATION="Agent folders: ${AGENT_TALLY} | Archived agents: ${ARCHIVE_TALLY} | Claims folder: ${CLAIMS_TALLY} | State folder: ${STATE_TALLY} | Bot temp files in /tmp: ${TMP_TALLY} | Log folder: ${LOG_TALLY}"
-log "Accumulating: $ACCUMULATION"
+if [ -d "$CLAIMS_DIR" ]; then
+  CLAIM_COUNT=$(find "$CLAIMS_DIR" -name "claimed-*.txt" 2>/dev/null | wc -l)
+  log "Claim files: $CLAIM_COUNT"
+  [ "$CLAIM_COUNT" -gt 500 ] && alert "Claim directory growing large: $CLAIM_COUNT files"
+else
+  CLAIM_COUNT="missing"
+  log "Claim files: $CLAIM_COUNT"
+fi
 
 # ---------------------------------------------------------------------------
 # Report
@@ -201,8 +178,7 @@ log "Accumulating: $ACCUMULATION"
 if [ -n "$ALERTS" ]; then
   SUMMARY="🤖 *Bot Health Check* — $(date -u +%Y-%m-%d)${NL}${NL}"
   SUMMARY+="⚠️ *Issues found:*${NL}${ALERTS}${NL}${NL}"
-  SUMMARY+="📊 Memory: ${MEM_PCT}% | Disk: ${DISK_PCT}% | Logs: ${LOG_TALLY} | Claims: ${CLAIM_COUNT}${NL}"
-  SUMMARY+="🗄️ Not cleaned automatically: ${ACCUMULATION}"
+  SUMMARY+="📊 Memory: ${MEM_PCT}% | Disk: ${DISK_PCT}% | Logs: ${LOG_SIZE} (${LOG_COUNT} files) | Claims: ${CLAIM_COUNT}"
 
   curl -s -X POST https://slack.com/api/chat.postMessage \
     -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
@@ -212,8 +188,7 @@ if [ -n "$ALERTS" ]; then
   log "Sent alert to Slack"
 else
   SUMMARY="🤖 *Bot Health Check* — $(date -u +%Y-%m-%d) — ✅ All clear${NL}${NL}"
-  SUMMARY+="📊 Memory: ${MEM_PCT}% | Disk: ${DISK_PCT}% | Logs: ${LOG_TALLY} | Claims: ${CLAIM_COUNT}${NL}"
-  SUMMARY+="🗄️ Not cleaned automatically: ${ACCUMULATION}"
+  SUMMARY+="📊 Memory: ${MEM_PCT}% | Disk: ${DISK_PCT}% | Logs: ${LOG_SIZE} (${LOG_COUNT} files) | Claims: ${CLAIM_COUNT}"
 
   curl -s -X POST https://slack.com/api/chat.postMessage \
     -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
