@@ -194,8 +194,6 @@ class CleanupFixture(unittest.TestCase):
                 out.append(parts[1:])
         return out
 
-    GC_SAFE = ["-c", "gc.worktreePruneExpire=never", "gc", "--prune=now"]
-
     def mutations(self):
         """Every destructive call the script made on git or on a worktree folder."""
         found = []
@@ -207,7 +205,7 @@ class CleanupFixture(unittest.TestCase):
                 found.append("git " + text)
             elif args[:1] in (["update-ref"], ["prune"], ["reflog"]):
                 found.append("git " + text)
-            elif "gc" in args and args != self.GC_SAFE:
+            elif "gc" in args:
                 found.append("git " + text)
         roots = (self.repo, self.desks, self.bot, self.other, f"/tmp/{self.prefix}-worktree")
         for args in self.calls("rm"):
@@ -316,34 +314,49 @@ class ClearStaleLocksLeavesGitAlone(CleanupFixture):
 
 
 class CleanupCachesLeavesGitAlone(CleanupFixture):
-    def _expired_missing_records(self):
-        self.git("config", "gc.worktreePruneExpire", "now")
-        desk = self.add_worktree(self.desk_wt / "gone", "fix/desk-gone")
-        bot = self.add_worktree(self.bot / "slam-worktree-gone", "feat/bot-gone")
-        shutil.rmtree(desk)
-        shutil.rmtree(bot)
-        return desk, bot
+    def _fixture_a_gc_would_damage(self):
+        """A repository where every gc expiry has already passed."""
+        for key in ("gc.worktreePruneExpire", "gc.pruneExpire", "gc.reflogExpire", "gc.reflogExpireUnreachable"):
+            self.git("config", key, "now")
+        self.missing = self.add_worktree(self.desk_wt / "gone", "fix/desk-gone")
+        shutil.rmtree(self.missing)
+        # A commit only the reflog remembers, and one nothing refers to.
+        (self.repo / "f.txt").write_text("draft\n")
+        self.git("commit", "-q", "-am", "draft")
+        self.reflog_only = self.git("rev-parse", "HEAD").strip()
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        self.unreachable = self.git("commit-tree", "-m", "loose", "HEAD^{tree}", "-p", "HEAD").strip()
+        self.reflog = self.git("reflog", "show", "main")
+        self.assertIn(self.reflog_only[:7], self.reflog)
 
-    def test_gc_keeps_expired_registrations_and_branches(self):
-        desk, bot = self._expired_missing_records()
-        self.add_branch("bot/leftover")
-        records = self.recorded_paths()
+    def _has_object(self, sha):
+        return subprocess.run(
+            [REAL_GIT, "cat-file", "-e", sha], cwd=self.repo, env=self.env, capture_output=True,
+        ).returncode == 0
+
+    def test_runs_no_git_command_and_everything_a_gc_would_drop_survives(self):
+        self._fixture_a_gc_would_damage()
         branches = self.branches()
         for n in (1, 2):
             with self.subTest(run=n):
                 self.run_cleanup(script=SCRIPT.parent / "cleanup-caches.sh")
-                self.assertEqual(self.mutations(), [])
-                self.assertEqual([a for a in self.calls("git") if "gc" in a], [self.GC_SAFE])
+                self.assertEqual(self.calls("git"), [])
                 self.assertEqual(self.calls("gh"), [])
-                self.assertEqual(self.recorded_paths(), records)
+                self.assertEqual(self.mutations(), [])
+                self.assertIn(str(self.missing), self.recorded_paths())
+                self.assertTrue(self._has_object(self.unreachable), "unreachable commit was pruned")
+                self.assertTrue(self._has_object(self.reflog_only), "reflog-only commit was pruned")
+                self.assertEqual(self.git("reflog", "show", "main"), self.reflog)
                 self.assertEqual(self.branches(), branches)
 
-    def test_control_plain_gc_drops_the_same_registrations(self):
-        # Shows the fixture bites: without the override, gc prunes them.
-        desk, bot = self._expired_missing_records()
-        self.git("gc", "--prune=now")
-        self.assertNotIn(str(desk), self.recorded_paths())
-        self.assertNotIn(str(bot), self.recorded_paths())
+    def test_control_a_gc_drops_all_three(self):
+        # Shows the fixture bites: a plain gc loses the registration, the
+        # unreachable commit and the reflog entry.
+        self._fixture_a_gc_would_damage()
+        self.git("gc")
+        self.assertNotIn(str(self.missing), self.recorded_paths())
+        self.assertFalse(self._has_object(self.unreachable))
+        self.assertNotEqual(self.git("reflog", "show", "main"), self.reflog)
 
     def test_unrelated_cache_cleanup_still_happens(self):
         cache = Path(self.env["HOME"]) / ".cache" / "pnpm"
@@ -400,9 +413,9 @@ class ScriptsContainNoDestructiveGitCommand(unittest.TestCase):
             for needle in ("worktree remove", "worktree prune", "branch -D", "branch -d"):
                 with self.subTest(script=name, needle=needle):
                     self.assertNotIn(needle, text)
-            if name != "cleanup-caches.sh":
-                with self.subTest(script=name, needle="git gc"):
-                    self.assertNotIn("gc", text.split())
+            code = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+            with self.subTest(script=name, needle="git"):
+                self.assertFalse([line for line in code if "git " in line and "github" not in line.lower()], name)
 
 
 if __name__ == "__main__":

@@ -80,14 +80,9 @@ if [ -d "$HOME/.claude" ]; then
   log "claude session cache: freed ${DELTA}MB"
 fi
 
-# git gc on the project repo. gc's own pruning of worktree registrations is
-# switched off for this call: it would drop the registration of any worktree
-# whose folder is missing, and desks keep worktrees in this repository.
-if [ -d "${REPO_ROOT}/.git" ]; then
-  cd "$REPO_ROOT"
-  git -c gc.worktreePruneExpire=never gc --prune=now 2>/dev/null || true
-  log "git gc completed on $REPO_ROOT"
-fi
+# No git gc on the project repo. This script runs no git command: gc drops
+# worktree registrations, expires reflogs and prunes unreachable objects, and
+# desks and people keep work in this repository that none of that may touch.
 
 DISK_PCT=$(df / 2>/dev/null | awk 'NR==2 {gsub(/%/,"",$5); print $5}' || echo "?")
 log "Cleanup complete. Freed ~${FREED}MB total. Disk now at ${DISK_PCT}%."
