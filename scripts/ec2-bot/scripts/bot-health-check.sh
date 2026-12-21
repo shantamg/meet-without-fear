@@ -93,22 +93,8 @@ LOG_COUNT=$(find "$LOGDIR" -type f | wc -l)
 log "Log dir: $LOG_SIZE across $LOG_COUNT files"
 
 # ---------------------------------------------------------------------------
-# 5. Worktree cleanup
-# ---------------------------------------------------------------------------
-cd ~/meet-without-fear 2>/dev/null || true
-git worktree prune 2>/dev/null || true
-STALE_WORKTREES=$(find ~/meet-without-fear/.claude/worktrees -maxdepth 1 -mindepth 1 -type d -mtime +1 2>/dev/null || true)
-if [ -n "$STALE_WORKTREES" ]; then
-  WT_COUNT=$(echo "$STALE_WORKTREES" | wc -l)
-  for WT in $STALE_WORKTREES; do
-    WT_SIZE=$(du -sh "$WT" 2>/dev/null | awk '{print $1}')
-    WT_NAME=$(basename "$WT")
-    log "Removing stale worktree: $WT_NAME ($WT_SIZE)"
-    git worktree remove "$WT" --force 2>/dev/null || rm -rf "$WT"
-  done
-  log "Cleaned $WT_COUNT stale worktree(s)"
-fi
-
+# 5. (Worktree cleanup removed: this script leaves git worktrees, their
+#    folders and their registrations alone.)
 # ---------------------------------------------------------------------------
 # 6. Cron health — verify each script ran recently
 # ---------------------------------------------------------------------------
