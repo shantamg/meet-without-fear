@@ -712,6 +712,8 @@ class PinnedLocations(CleanupFixture):
 
     def test_pins_cannot_be_moved_by_the_environment_or_the_config_file(self):
         script = self.pinned_copy(config="stub")
+        if script == SCRIPT:
+            self.fail("the script has no pinned locations")   # never write beside the script under test
         (script.parent / "lib" / "config.sh").write_text(
             f'PIN_HEARTBEAT_DIR="{self.refs}"\nHEARTBEAT_DIR="{self.refs}"\n'
             'LOCK_PREFIX="$WANT_LOCK_PREFIX"\nCLAIMS_DIR="$WANT_CLAIMS_DIR"\n')
