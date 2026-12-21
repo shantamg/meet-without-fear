@@ -1,5 +1,5 @@
 #!/bin/bash
-# Clean up stale lockfiles, claim files, and kill stuck Claude processes
+# Clear stale lockfiles, heartbeats and answered waiting-human markers, and kill stuck Claude processes
 # Runs every 5 minutes via cron
 #
 # Process lifecycle detection:
@@ -25,12 +25,21 @@ BOT_DISK_PREFIX="${LOCK_PREFIX##*/}"
 
 mkdir -p "$HEARTBEAT_DIR" 2>/dev/null || true
 
-# Clean up any leftover rate limit state files from the removed rate limiting infrastructure
-rm -f "${LOCK_PREFIX}-rate-limit-state.json" "${LOCK_PREFIX}-github-rate-limit-state.json" 2>/dev/null || true
-rm -f "${LOCK_PREFIX}-rate-limited.flag" "${LOCK_PREFIX}-rate-limit-snapshot.txt" "${LOCK_PREFIX}-rate-limit-warning.flag" 2>/dev/null || true
+# The only removal this script makes. It removes exactly one of the bot's own
+# files: a lock, a heartbeat or a waiting-human marker. Never a folder, never a
+# link, never recursively, and not at all when the setting the path was built
+# from is empty.
+#   $1  the setting the path was built from (must not be empty)
+#   $2  the path
+remove_bot_file() {
+  [ -n "$1" ] && [ -n "$2" ] || return 0
+  [ -f "$2" ] && [ ! -L "$2" ] || return 0
+  rm -f -- "$2"
+}
 
-for LOCK in ${LOCK_PREFIX}-*.lock; do
-  [ -f "$LOCK" ] || continue
+for LOCK in "${LOCK_PREFIX}"-*.lock; do
+  [ -n "$LOCK_PREFIX" ] || break
+  [ -f "$LOCK" ] && [ ! -L "$LOCK" ] || continue
 
   SLUG=$(basename "$LOCK" | sed "s/^${BOT_DISK_PREFIX}-//; s/\.lock$//")
   PID=$(cat "$LOCK" 2>/dev/null)
@@ -39,7 +48,7 @@ for LOCK in ${LOCK_PREFIX}-*.lock; do
   # If PID is empty or not a number, it's a legacy lock — just check age
   if [ -z "$PID" ] || ! [[ "$PID" =~ ^[0-9]+$ ]]; then
     if [ "$LOCK_AGE_MIN" -ge "$IDLE_THRESHOLD_MIN" ]; then
-      rm -f "$LOCK"
+      remove_bot_file "$LOCK_PREFIX" "$LOCK"
       echo "[$(date)] Removed orphan lock for $SLUG (no PID, ${LOCK_AGE_MIN}m old)" >> "$LOGFILE"
     fi
     continue
@@ -48,8 +57,8 @@ for LOCK in ${LOCK_PREFIX}-*.lock; do
   # PID exists — check if process is still running
   if ! kill -0 "$PID" 2>/dev/null; then
     # Process is dead, lock is stale — clean up heartbeat too
-    rm -f "$LOCK"
-    rm -f "$HEARTBEAT_DIR/heartbeat-${PID}.txt" 2>/dev/null
+    remove_bot_file "$LOCK_PREFIX" "$LOCK"
+    remove_bot_file "$HEARTBEAT_DIR" "$HEARTBEAT_DIR/heartbeat-${PID}.txt"
     echo "[$(date)] Removed stale lock for $SLUG (PID $PID dead, ${LOCK_AGE_MIN}m old)" >> "$LOGFILE"
     continue
   fi
@@ -90,8 +99,8 @@ for LOCK in ${LOCK_PREFIX}-*.lock; do
     kill "$PID" 2>/dev/null
     sleep 2
     kill -9 "$PID" 2>/dev/null
-    rm -f "$LOCK"
-    rm -f "$HEARTBEAT_DIR/heartbeat-${PID}.txt" 2>/dev/null
+    remove_bot_file "$LOCK_PREFIX" "$LOCK"
+    remove_bot_file "$HEARTBEAT_DIR" "$HEARTBEAT_DIR/heartbeat-${PID}.txt"
     echo "[$(date)] HARD CAP: killed $SLUG (PID $PID, ${LOCK_AGE_MIN}m old, idle ${IDLE_MIN}m)" >> "$LOGFILE"
 
     curl -s -X POST https://slack.com/api/chat.postMessage \
@@ -146,8 +155,8 @@ for LOCK in ${LOCK_PREFIX}-*.lock; do
       kill "$PID" 2>/dev/null
       sleep 2
       kill -9 "$PID" 2>/dev/null
-      rm -f "$LOCK"
-      rm -f "$HEARTBEAT_DIR/heartbeat-${PID}.txt" 2>/dev/null
+      remove_bot_file "$LOCK_PREFIX" "$LOCK"
+      remove_bot_file "$HEARTBEAT_DIR" "$HEARTBEAT_DIR/heartbeat-${PID}.txt"
       echo "[$(date)] Killed stuck $SLUG (PID $PID, ${LOCK_AGE_MIN}m old, idle ${IDLE_MIN}m) — triage: $REASON" >> "$LOGFILE"
 
       curl -s -X POST https://slack.com/api/chat.postMessage \
@@ -163,28 +172,19 @@ done
 # Clean up stale heartbeat files (where PID no longer exists)
 if [ -d "$HEARTBEAT_DIR" ]; then
   for HB_FILE in "$HEARTBEAT_DIR"/heartbeat-*.txt; do
-    [ -f "$HB_FILE" ] || continue
+    [ -f "$HB_FILE" ] && [ ! -L "$HB_FILE" ] || continue
     HB_PID=$(basename "$HB_FILE" | sed 's/^heartbeat-//; s/\.txt$//')
     if [ -n "$HB_PID" ] && [[ "$HB_PID" =~ ^[0-9]+$ ]]; then
       if ! kill -0 "$HB_PID" 2>/dev/null; then
-        rm -f "$HB_FILE"
+        remove_bot_file "$HEARTBEAT_DIR" "$HB_FILE"
       fi
     fi
   done
 fi
 
-# Clean up stale claim files (>24 hours old)
+# Claim files and waiting-human markers are no longer swept by age.
 # CLAIMS_DIR provided by config.sh
 if [ -d "$CLAIMS_DIR" ]; then
-  CLEANED=$(find "$CLAIMS_DIR" -name "claimed-*.txt" -mmin +1440 -delete -print 2>/dev/null | wc -l)
-  [ "$CLEANED" -gt 0 ] && echo "[$(date)] Cleaned $CLEANED stale claim files" >> "$LOGFILE"
-
-  # Clean up stale waiting-human markers (>7 days old).
-  # These are written by keep-label workspaces (spec-builder, needs-info) when
-  # waiting for human input. 7 days matches the spec-builder stale threshold.
-  WAITING_CLEANED=$(find "$CLAIMS_DIR" -name "waiting-human-*.txt" -mmin +10080 -delete -print 2>/dev/null | wc -l)
-  [ "$WAITING_CLEANED" -gt 0 ] && echo "[$(date)] Cleaned $WAITING_CLEANED stale waiting-human markers" >> "$LOGFILE"
-
   # Auto-clear waiting-human markers when a non-bot user has replied on the issue.
   # Without this, the bot stays deaf to human replies once a marker is written
   # (pipeline-monitor Check 7 only runs while a bot:milestone-builder issue is open).
@@ -192,7 +192,7 @@ if [ -d "$CLAIMS_DIR" ]; then
   # Refs: #150, #151, #152, #169, #173
   GITHUB_STATE_FILE="${GITHUB_STATE_FILE:-${BOT_STATE_DIR}/github-state.json}"
   for MARKER in "$CLAIMS_DIR"/waiting-human-*.txt; do
-    [ -f "$MARKER" ] || continue
+    [ -f "$MARKER" ] && [ ! -L "$MARKER" ] || continue
     ISSUE_NUM=$(basename "$MARKER" | sed 's/^waiting-human-//; s/\.txt$//')
     [ -z "$ISSUE_NUM" ] && continue
 
@@ -224,52 +224,16 @@ if [ -d "$CLAIMS_DIR" ]; then
     # Only clear if the comment was posted after the marker was written
     COMMENT_EPOCH=$(date -d "$COMMENT_DATE" +%s 2>/dev/null || echo 0)
     if [ "$COMMENT_EPOCH" -gt "$MARKER_EPOCH" ]; then
-      rm -f "$MARKER"
+      remove_bot_file "$CLAIMS_DIR" "$MARKER"
       echo "[$(date)] Auto-cleared waiting-human-${ISSUE_NUM} — human reply from $COMMENT_AUTHOR at $COMMENT_DATE" >> "$LOGFILE"
     fi
   done
 fi
 
-# Clean up temp prompt/context files (>1 hour old)
-find /tmp -maxdepth 1 -name "${BOT_DISK_PREFIX}-prompt-*" -mmin +60 -delete 2>/dev/null
-find /tmp -maxdepth 1 -name "${BOT_DISK_PREFIX}-context-*" -mmin +60 -delete 2>/dev/null
-find /tmp -maxdepth 1 -name "${BOT_DISK_PREFIX}-thread-replies-*" -mmin +60 -delete 2>/dev/null
-
-# Clean up legacy directories (one-time removal)
-rm -rf "${BOT_STATE_DIR}/pmf1-claims" 2>/dev/null
-rm -rf "${BOT_STATE_DIR}/active-threads" 2>/dev/null
-
-# ── Clean up stale _active/ agent directories (where PID no longer exists) ──
-# ACTIVE_DIR provided by config.sh
-if [ -d "$ACTIVE_DIR" ]; then
-  for AGENT_DIR in "$ACTIVE_DIR"/agent-*; do
-    [ -d "$AGENT_DIR" ] || continue
-    AGENT_PID=$(basename "$AGENT_DIR" | sed 's/^agent-//')
-    if [ -n "$AGENT_PID" ] && [[ "$AGENT_PID" =~ ^[0-9]+$ ]]; then
-      if ! kill -0 "$AGENT_PID" 2>/dev/null; then
-        # Remove symlinks from workspace stage output/ directories
-        if [ -f "$AGENT_DIR/route.json" ]; then
-          ROUTE_WS=$(jq -r '.workspace // empty' "$AGENT_DIR/route.json" 2>/dev/null || true)
-          ROUTE_STAGE=$(jq -r '.stage // empty' "$AGENT_DIR/route.json" 2>/dev/null || true)
-          if [ -n "$ROUTE_WS" ] && [ -n "$ROUTE_STAGE" ]; then
-            rm -f "${WORKSPACES_DIR}/${ROUTE_WS}/stages/${ROUTE_STAGE}/output/agent-${AGENT_PID}" 2>/dev/null || true
-          fi
-        fi
-        rm -rf "$AGENT_DIR"
-        echo "[$(date)] Removed stale _active/agent-${AGENT_PID} (PID dead)" >> "$LOGFILE"
-      fi
-    fi
-  done
-
-  # Clean up archived agent directories (default 60 min, override with AGENT_ARCHIVE_TTL_MIN)
-  ARCHIVE_DIR="$ACTIVE_DIR/_archived"
-  ARCHIVE_TTL="${AGENT_ARCHIVE_TTL_MIN:-60}"
-  if [ -d "$ARCHIVE_DIR" ]; then
-    find "$ARCHIVE_DIR" -maxdepth 1 -type d -name "agent-*" -mmin +"$ARCHIVE_TTL" -exec rm -rf {} \; 2>/dev/null
-    # Remove _archived/ itself if empty
-    rmdir "$ARCHIVE_DIR" 2>/dev/null || true
-  fi
-fi
+# ── Everything else is deliberately left alone ───────────────────────────────
+# No removal of temp files in /tmp, of state folders, of dead agents' folders
+# under _active/, of their stage output links, or of archived agent folders.
+# bot-health-check.sh reports how many there are and how big.
 
 # ── Worktrees and branches are deliberately left alone ───────────────────────
 # This script removes no git worktree, no worktree folder, no branch and no

@@ -76,18 +76,8 @@ ZOMBIES=$(ps aux 2>/dev/null | awk '$8 == "Z"' | wc -l)
 [ "$ZOMBIES" -gt 0 ] && alert "$ZOMBIES zombie process(es) detected"
 
 # ---------------------------------------------------------------------------
-# 4. Log cleanup — per-message logs older than 7 days
+# 4. Log folder (nothing is deleted here; logrotate rotates /var/log/slam-bot/*.log)
 # ---------------------------------------------------------------------------
-CLEANED=0
-for PATTERN in "dm-reply-*" "respond-github-*" "check-slack-pmf1-*" "review-pr-*"; do
-  COUNT=$(find "$LOGDIR" -name "${PATTERN}.log" -mtime +7 -delete -print 2>/dev/null | wc -l)
-  CLEANED=$(( CLEANED + COUNT ))
-done
-# Clean old compressed rotated logs
-GZ_COUNT=$(find "$LOGDIR" -name "*.log.gz" -mtime +14 -delete -print 2>/dev/null | wc -l)
-CLEANED=$(( CLEANED + GZ_COUNT ))
-[ "$CLEANED" -gt 0 ] && log "Cleaned $CLEANED old log files"
-
 LOG_SIZE=$(du -sh "$LOGDIR" 2>/dev/null | awk '{print $1}')
 LOG_COUNT=$(find "$LOGDIR" -type f | wc -l)
 log "Log dir: $LOG_SIZE across $LOG_COUNT files"
@@ -162,12 +152,34 @@ log "Claim files: $CLAIM_COUNT"
 [ "$CLAIM_COUNT" -gt 500 ] && alert "Claim directory growing large: $CLAIM_COUNT files"
 
 # ---------------------------------------------------------------------------
+# 10. What accumulates (read-only; nothing in the bot's housekeeping deletes these)
+# ---------------------------------------------------------------------------
+# "<entries> entries, <size>" for the entries directly inside folder $1 whose
+# name matches $2, or "none" when the folder is missing. Counts and sizes only.
+tally() {
+  local DIR="$1" NAME="$2" COUNT SIZE
+  [ -n "$DIR" ] && [ -d "$DIR" ] || { echo "none"; return 0; }
+  COUNT=$(find "$DIR" -mindepth 1 -maxdepth 1 -name "$NAME" 2>/dev/null | wc -l || true)
+  SIZE=$(find "$DIR" -mindepth 1 -maxdepth 1 -name "$NAME" -exec du -sck {} + 2>/dev/null | awk '$2 == "total" { kb += $1 } END { printf "%dK", kb }' || true)
+  echo "${COUNT} entries, ${SIZE:-0K}"
+}
+
+AGENT_TALLY=$(tally "$ACTIVE_DIR" "agent-*")
+ARCHIVE_TALLY=$(tally "$ACTIVE_DIR/_archived" "agent-*")
+CLAIMS_TALLY=$(tally "$CLAIMS_DIR" "*")
+STATE_TALLY=$(tally "$BOT_STATE_DIR" "*")
+TMP_TALLY=$(tally /tmp "${LOCK_PREFIX##*/}-*")
+ACCUMULATION="Agent folders: ${AGENT_TALLY} | Archived agents: ${ARCHIVE_TALLY} | Claims folder: ${CLAIMS_TALLY} | State folder: ${STATE_TALLY} | Bot temp files in /tmp: ${TMP_TALLY} | Log folder: ${LOG_COUNT} files, ${LOG_SIZE}"
+log "Accumulating: $ACCUMULATION"
+
+# ---------------------------------------------------------------------------
 # Report
 # ---------------------------------------------------------------------------
 if [ -n "$ALERTS" ]; then
   SUMMARY="🤖 *Bot Health Check* — $(date -u +%Y-%m-%d)${NL}${NL}"
   SUMMARY+="⚠️ *Issues found:*${NL}${ALERTS}${NL}${NL}"
-  SUMMARY+="📊 Memory: ${MEM_PCT}% | Disk: ${DISK_PCT}% | Logs: ${LOG_SIZE} (${LOG_COUNT} files) | Claims: ${CLAIM_COUNT}"
+  SUMMARY+="📊 Memory: ${MEM_PCT}% | Disk: ${DISK_PCT}% | Logs: ${LOG_SIZE} (${LOG_COUNT} files) | Claims: ${CLAIM_COUNT}${NL}"
+  SUMMARY+="🗄️ Not cleaned automatically: ${ACCUMULATION}"
 
   curl -s -X POST https://slack.com/api/chat.postMessage \
     -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
@@ -177,7 +189,8 @@ if [ -n "$ALERTS" ]; then
   log "Sent alert to Slack"
 else
   SUMMARY="🤖 *Bot Health Check* — $(date -u +%Y-%m-%d) — ✅ All clear${NL}${NL}"
-  SUMMARY+="📊 Memory: ${MEM_PCT}% | Disk: ${DISK_PCT}% | Logs: ${LOG_SIZE} (${LOG_COUNT} files) | Claims: ${CLAIM_COUNT}"
+  SUMMARY+="📊 Memory: ${MEM_PCT}% | Disk: ${DISK_PCT}% | Logs: ${LOG_SIZE} (${LOG_COUNT} files) | Claims: ${CLAIM_COUNT}${NL}"
+  SUMMARY+="🗄️ Not cleaned automatically: ${ACCUMULATION}"
 
   curl -s -X POST https://slack.com/api/chat.postMessage \
     -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
