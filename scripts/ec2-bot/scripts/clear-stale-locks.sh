@@ -12,34 +12,133 @@
 #   3. Hard safety cap: processes exceeding HARD_CAP_MIN are killed regardless
 #      of activity — a safety net for runaway loops.
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-source "$SCRIPT_DIR/lib/config.sh"
+# ── The only places this script removes from ────────────────────────────────
+# Written here, not read from configuration. If the configuration names any
+# other place, the script warns, removes nothing and exits.
+readonly PIN_LOCK_PREFIX="/tmp/slam-bot"
+readonly PIN_HEARTBEAT_DIR="/opt/slam-bot/state/heartbeats"
+readonly PIN_CLAIMS_DIR="/opt/slam-bot/state/claims"
 
-LOGFILE="${BOT_LOG_DIR}/lock-cleanup.log"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+CONFIG_READ=no
+if [ -r "$SCRIPT_DIR/lib/config.sh" ]; then
+  source "$SCRIPT_DIR/lib/config.sh"
+  CONFIG_READ=yes
+fi
+
+LOGFILE="${BOT_LOG_DIR:-}/lock-cleanup.log"
+
+log() { { echo "[$(date)] $1" >> "$LOGFILE"; } 2>/dev/null || true; }
+warn() { echo "clear-stale-locks: $1" >&2; log "WARNING: $1"; }
+
+# Compare what the configuration says, after lib/config.sh and its .env have
+# been read, with the pinned locations. Any difference stops the run here.
+MISMATCH=""
+[ "$CONFIG_READ" = yes ] || MISMATCH="lib/config.sh could not be read"
+for SETTING in LOCK_PREFIX HEARTBEAT_DIR CLAIMS_DIR; do
+  PIN="PIN_${SETTING}"
+  [ "${!SETTING-}" = "${!PIN}" ] || MISMATCH="${MISMATCH:+$MISMATCH; }${SETTING} is '${!SETTING-}', pinned '${!PIN}'"
+done
+if [ -n "$MISMATCH" ]; then
+  warn "configuration differs from the pinned locations (${MISMATCH}). Nothing was processed and nothing was removed."
+  if [ -n "${SLACK_BOT_TOKEN:-}" ] && [ -n "${BOT_OPS_CHANNEL_ID:-}" ]; then
+    curl -s -X POST https://slack.com/api/chat.postMessage \
+      -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
+      -H "Content-Type: application/json" \
+      -d "$(jq -n --arg ch "$BOT_OPS_CHANNEL_ID" --arg why "$MISMATCH" \
+        '{channel: $ch, text: ("⚠️ clear-stale-locks: configuration differs from the pinned locations (" + $why + "). Stale locks are NOT being cleared.")}')" >/dev/null
+  fi
+  exit 3
+fi
+
+PIN_LOCK_DIR="${PIN_LOCK_PREFIX%/*}"     # /tmp
+PIN_LOCK_BASE="${PIN_LOCK_PREFIX##*/}"   # slam-bot
 
 # On-disk prefix for bot-owned paths (lockfiles, temp files, worktree dirs).
 # Differs from $BOT_NAME after the slam-bot → slam-paws rename:
 #   BOT_NAME is the identity ("slam-paws"), but LOCK_PREFIX is still "/tmp/slam-bot"
 #   and files on disk still use the "slam-bot-" prefix. Match on this, not BOT_NAME.
-BOT_DISK_PREFIX="${LOCK_PREFIX##*/}"
+BOT_DISK_PREFIX="$PIN_LOCK_BASE"
 
 mkdir -p "$HEARTBEAT_DIR" 2>/dev/null || true
 
-# The only removal this script makes. It removes exactly one of the bot's own
-# files: a lock, a heartbeat or a waiting-human marker. Never a folder, never a
-# link, never recursively, and not at all when the setting the path was built
-# from is empty.
-#   $1  the setting the path was built from (must not be empty)
-#   $2  the path
-remove_bot_file() {
-  [ -n "$1" ] && [ -n "$2" ] || return 0
-  [ -f "$2" ] && [ ! -L "$2" ] || return 0
-  rm -f -- "$2"
+# How many stale files this run found and did not clear.
+PRESERVED=0
+preserved() {
+  PRESERVED=$((PRESERVED + 1))
+  warn "NOT removed, left in place: $1 '$2' ($3)"
 }
 
-for LOCK in "${LOCK_PREFIX}"-*.lock; do
-  [ -n "$LOCK_PREFIX" ] || break
-  [ -f "$LOCK" ] && [ ! -L "$LOCK" ] || continue
+# True when every part of absolute path $1 is a real folder and none is a link.
+all_real_folders() {
+  local REST="${1#/}" PART SEEN=""
+  [ "${1:0:1}" = "/" ] && [ -n "$REST" ] || return 1
+  while [ -n "$REST" ]; do
+    PART="${REST%%/*}"
+    if [ "$PART" = "$REST" ]; then REST=""; else REST="${REST#*/}"; fi
+    [ -n "$PART" ] || return 1
+    SEEN="${SEEN}/${PART}"
+    [ -d "$SEEN" ] && [ ! -L "$SEEN" ] || return 1
+  done
+}
+
+# The only removal this script makes: one regular file of the bot's own, by
+# name, directly inside one of the three pinned folders.
+#   $1  kind: lock | heartbeat | marker
+#   $2  file name (no folder part)
+# Returns 0 removed; 1 nothing there by that name; 2 left in place (warned and
+# counted). The subshell enters the pinned folder, proves it is that folder and
+# was not reached through a link, and stays in it, so the removal is by
+# relative name in a folder already held.
+remove_pinned() {
+  local KIND="$1" NAME="$2" DIR OK=no REASON
+  case "$KIND" in
+    lock)
+      DIR="$PIN_LOCK_DIR"
+      [[ "$NAME" == "${PIN_LOCK_BASE}-"?*".lock" ]] && OK=yes ;;
+    heartbeat)
+      DIR="$PIN_HEARTBEAT_DIR"
+      [[ "$NAME" =~ ^heartbeat-[0-9]+\.txt$ ]] && OK=yes ;;
+    marker)
+      DIR="$PIN_CLAIMS_DIR"
+      [[ "$NAME" =~ ^waiting-human-[0-9]+\.txt$ ]] && OK=yes ;;
+  esac
+  [[ "$NAME" != */* ]] || OK=no
+  if [ "$OK" != yes ]; then
+    preserved "$KIND" "$NAME" "the name is not one of the bot's"
+    return 2
+  fi
+  (
+    cd -P -- "$DIR" 2>/dev/null || exit 20
+    [ "$(pwd -P)" = "$DIR" ] || exit 21
+    all_real_folders "$DIR" || exit 22
+    [ . -ef "$DIR" ] || exit 23
+    if [ ! -e "./$NAME" ] && [ ! -L "./$NAME" ]; then exit 1; fi
+    [ -f "./$NAME" ] && [ ! -L "./$NAME" ] || exit 24
+    rm -f -- "./$NAME" || exit 25
+    [ ! -e "./$NAME" ] && [ ! -L "./$NAME" ] || exit 26
+  )
+  case $? in
+    0) return 0 ;;
+    1) return 1 ;;
+    20) REASON="could not enter $DIR" ;;
+    21|22|23) REASON="$DIR is not the pinned folder itself, or is reached through a link" ;;
+    24) REASON="not a regular file" ;;
+    25) REASON="rm failed" ;;
+    26) REASON="still there after rm" ;;
+    *) REASON="a check could not be made" ;;
+  esac
+  preserved "$KIND" "$NAME" "$REASON"
+  return 2
+}
+
+for LOCK in "${PIN_LOCK_PREFIX}"-*.lock; do
+  [ -e "$LOCK" ] || [ -L "$LOCK" ] || continue
+  LOCK_NAME="${LOCK##*/}"
+  if [ ! -f "$LOCK" ] || [ -L "$LOCK" ]; then
+    preserved lock "$LOCK_NAME" "not a regular file"
+    continue
+  fi
 
   SLUG=$(basename "$LOCK" | sed "s/^${BOT_DISK_PREFIX}-//; s/\.lock$//")
   PID=$(cat "$LOCK" 2>/dev/null)
@@ -48,8 +147,9 @@ for LOCK in "${LOCK_PREFIX}"-*.lock; do
   # If PID is empty or not a number, it's a legacy lock — just check age
   if [ -z "$PID" ] || ! [[ "$PID" =~ ^[0-9]+$ ]]; then
     if [ "$LOCK_AGE_MIN" -ge "$IDLE_THRESHOLD_MIN" ]; then
-      remove_bot_file "$LOCK_PREFIX" "$LOCK"
-      echo "[$(date)] Removed orphan lock for $SLUG (no PID, ${LOCK_AGE_MIN}m old)" >> "$LOGFILE"
+      if remove_pinned lock "$LOCK_NAME"; then
+        log "Removed orphan lock for $SLUG (no PID, ${LOCK_AGE_MIN}m old)"
+      fi
     fi
     continue
   fi
@@ -57,9 +157,10 @@ for LOCK in "${LOCK_PREFIX}"-*.lock; do
   # PID exists — check if process is still running
   if ! kill -0 "$PID" 2>/dev/null; then
     # Process is dead, lock is stale — clean up heartbeat too
-    remove_bot_file "$LOCK_PREFIX" "$LOCK"
-    remove_bot_file "$HEARTBEAT_DIR" "$HEARTBEAT_DIR/heartbeat-${PID}.txt"
-    echo "[$(date)] Removed stale lock for $SLUG (PID $PID dead, ${LOCK_AGE_MIN}m old)" >> "$LOGFILE"
+    if remove_pinned lock "$LOCK_NAME"; then
+      log "Removed stale lock for $SLUG (PID $PID dead, ${LOCK_AGE_MIN}m old)"
+    fi
+    remove_pinned heartbeat "heartbeat-${PID}.txt"
     continue
   fi
 
@@ -99,8 +200,8 @@ for LOCK in "${LOCK_PREFIX}"-*.lock; do
     kill "$PID" 2>/dev/null
     sleep 2
     kill -9 "$PID" 2>/dev/null
-    remove_bot_file "$LOCK_PREFIX" "$LOCK"
-    remove_bot_file "$HEARTBEAT_DIR" "$HEARTBEAT_DIR/heartbeat-${PID}.txt"
+    remove_pinned lock "$LOCK_NAME"
+    remove_pinned heartbeat "heartbeat-${PID}.txt"
     echo "[$(date)] HARD CAP: killed $SLUG (PID $PID, ${LOCK_AGE_MIN}m old, idle ${IDLE_MIN}m)" >> "$LOGFILE"
 
     curl -s -X POST https://slack.com/api/chat.postMessage \
@@ -155,8 +256,8 @@ for LOCK in "${LOCK_PREFIX}"-*.lock; do
       kill "$PID" 2>/dev/null
       sleep 2
       kill -9 "$PID" 2>/dev/null
-      remove_bot_file "$LOCK_PREFIX" "$LOCK"
-      remove_bot_file "$HEARTBEAT_DIR" "$HEARTBEAT_DIR/heartbeat-${PID}.txt"
+      remove_pinned lock "$LOCK_NAME"
+      remove_pinned heartbeat "heartbeat-${PID}.txt"
       echo "[$(date)] Killed stuck $SLUG (PID $PID, ${LOCK_AGE_MIN}m old, idle ${IDLE_MIN}m) — triage: $REASON" >> "$LOGFILE"
 
       curl -s -X POST https://slack.com/api/chat.postMessage \
@@ -172,11 +273,11 @@ done
 # Clean up stale heartbeat files (where PID no longer exists)
 if [ -d "$HEARTBEAT_DIR" ]; then
   for HB_FILE in "$HEARTBEAT_DIR"/heartbeat-*.txt; do
-    [ -f "$HB_FILE" ] && [ ! -L "$HB_FILE" ] || continue
+    [ -e "$HB_FILE" ] || [ -L "$HB_FILE" ] || continue
     HB_PID=$(basename "$HB_FILE" | sed 's/^heartbeat-//; s/\.txt$//')
     if [ -n "$HB_PID" ] && [[ "$HB_PID" =~ ^[0-9]+$ ]]; then
       if ! kill -0 "$HB_PID" 2>/dev/null; then
-        remove_bot_file "$HEARTBEAT_DIR" "$HB_FILE"
+        remove_pinned heartbeat "${HB_FILE##*/}"
       fi
     fi
   done
@@ -192,7 +293,11 @@ if [ -d "$CLAIMS_DIR" ]; then
   # Refs: #150, #151, #152, #169, #173
   GITHUB_STATE_FILE="${GITHUB_STATE_FILE:-${BOT_STATE_DIR}/github-state.json}"
   for MARKER in "$CLAIMS_DIR"/waiting-human-*.txt; do
-    [ -f "$MARKER" ] && [ ! -L "$MARKER" ] || continue
+    [ -e "$MARKER" ] || [ -L "$MARKER" ] || continue
+    if [ ! -f "$MARKER" ] || [ -L "$MARKER" ]; then
+      preserved marker "${MARKER##*/}" "not a regular file"
+      continue
+    fi
     ISSUE_NUM=$(basename "$MARKER" | sed 's/^waiting-human-//; s/\.txt$//')
     [ -z "$ISSUE_NUM" ] && continue
 
@@ -224,8 +329,9 @@ if [ -d "$CLAIMS_DIR" ]; then
     # Only clear if the comment was posted after the marker was written
     COMMENT_EPOCH=$(date -d "$COMMENT_DATE" +%s 2>/dev/null || echo 0)
     if [ "$COMMENT_EPOCH" -gt "$MARKER_EPOCH" ]; then
-      remove_bot_file "$CLAIMS_DIR" "$MARKER"
-      echo "[$(date)] Auto-cleared waiting-human-${ISSUE_NUM} — human reply from $COMMENT_AUTHOR at $COMMENT_DATE" >> "$LOGFILE"
+      if remove_pinned marker "${MARKER##*/}"; then
+        log "Auto-cleared waiting-human-${ISSUE_NUM} — human reply from $COMMENT_AUTHOR at $COMMENT_DATE"
+      fi
     fi
   done
 fi
@@ -239,3 +345,10 @@ fi
 # This script removes no git worktree, no worktree folder, no branch and no
 # worktree registration. Desks and people keep worktrees and branches in this
 # same repository, and nothing here can tell theirs from the bot's for certain.
+
+# ── No false success ─────────────────────────────────────────────────────────
+if [ "$PRESERVED" -gt 0 ]; then
+  warn "$PRESERVED stale file(s) were found and NOT cleared in this run (see the lines above)."
+  exit 1
+fi
+exit 0

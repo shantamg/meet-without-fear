@@ -54,10 +54,18 @@ fi
 exit 0
 """
 
-# Records the call, then runs the real rm only if every path is in the fixture.
+# Records the call with every ./name made absolute against the (physical)
+# working folder, runs the optional hook, then runs the real rm only if every
+# path is in the fixture.
 RM_SPY = r"""#!/bin/bash
-( IFS=$'\x1f'; printf 'rm\x1f%s\n' "$*" ) >> "$SPY_LOG"
+here=$(pwd -P)
+abs=()
 for a in "$@"; do
+  case "$a" in ./*) abs+=("$here/${a#./}") ;; *) abs+=("$a") ;; esac
+done
+( IFS=$'\x1f'; printf 'rm\x1f%s\n' "${abs[*]}" ) >> "$SPY_LOG"
+if [ -n "$RM_SPY_HOOK" ]; then eval "$RM_SPY_HOOK"; fi
+for a in "${abs[@]}"; do
   case "$a" in
     -*|"$SPY_ROOT"/*) ;;
     *) exit 0 ;;
@@ -110,7 +118,7 @@ class CleanupFixture(unittest.TestCase):
         bin_dir = self.tmp / "bin"
         for d in (self.desk_wt, self.bot, self.other, self.state, self.spy_dir,
                   self.gh_dir, bin_dir, self.tmp / "logs", self.tmp / "home",
-                  self.state / "claims",
+                  self.state / "claims", self.state / "heartbeats",
                   self.tmp / "locks"):
             d.mkdir(parents=True)
         spies = [("git", GIT_SPY), ("gh", GH_SPY), ("rm", RM_SPY), ("curl", CURL_SPY), ("find", FIND_SPY)]
@@ -186,6 +194,26 @@ class CleanupFixture(unittest.TestCase):
             self.set_age(ref, age_hours)
         return ref
 
+    def add_branch(self, branch):
+        self.git("branch", branch)
+
+    def set_comments(self, issue, comments):
+        (self.gh_dir / f"comments-{issue}.json").write_text(json.dumps(comments))
+
+    def dead_pid(self):
+        p = subprocess.Popen(["true"])
+        p.wait()
+        return p.pid
+
+    def loose_ref(self, branch, age_hours=0.0):
+        """Create a branch and return its loose ref file, optionally aged."""
+        self.git("branch", branch)
+        ref = self.repo / ".git" / "refs" / "heads" / branch
+        self.assertTrue(ref.is_file())
+        if age_hours:
+            self.set_age(ref, age_hours)
+        return ref
+
     def stub_config_copy(self, name="clear-stale-locks.sh"):
         """A copy of a script beside a config.sh that sets no defaults, so a
         setting given as empty stays empty."""
@@ -195,13 +223,61 @@ class CleanupFixture(unittest.TestCase):
         (d / "lib" / "config.sh").write_text("# stub: every setting comes from the environment as given\n")
         return d / name
 
-    def run_cleanup(self, cwd=None, script=SCRIPT):
+    PIN_LINES = {
+        "PIN_LOCK_PREFIX": "/tmp/slam-bot",
+        "PIN_HEARTBEAT_DIR": "/opt/slam-bot/state/heartbeats",
+        "PIN_CLAIMS_DIR": "/opt/slam-bot/state/claims",
+    }
+
+    def pins(self):
+        """Where the fixture keeps what production keeps at the pinned places."""
+        return {
+            "PIN_LOCK_PREFIX": str(self.tmp / "locks" / self.prefix),
+            "PIN_HEARTBEAT_DIR": str(self.state / "heartbeats"),
+            "PIN_CLAIMS_DIR": str(self.state / "claims"),
+        }
+
+    def pinned_copy(self, config="real"):
+        """A copy of clear-stale-locks.sh whose three pinned literals name the
+        fixture's folders. This is the only way the tests move the pins: the
+        script reads them from nowhere, so the text itself is rewritten, and
+        the copy must differ from the real file in exactly those three lines.
+        A script from before the pins existed is returned as it is."""
+        d = self.tmp / f"pinned-scripts-{config}"
+        if (d / "clear-stale-locks.sh").exists():
+            return d / "clear-stale-locks.sh"
+        real = SCRIPT.read_text().splitlines(keepends=True)
+        if not any(l.startswith("readonly PIN_") for l in real):
+            return SCRIPT
+        out, changed = [], 0
+        for line in real:
+            for name, literal in self.PIN_LINES.items():
+                if line == f'readonly {name}="{literal}"\n':
+                    line = f'readonly {name}="{self.pins()[name]}"\n'
+                    changed += 1
+            out.append(line)
+        self.assertEqual(changed, 3, "the three pinned literal lines were not found as written")
+        self.assertEqual(sum(a != b for a, b in zip(real, out)), 3)
+        (d / "lib").mkdir(parents=True)
+        (d / "clear-stale-locks.sh").write_text("".join(out))
+        if config == "real":
+            shutil.copy(SCRIPT.parent / "lib" / "config.sh", d / "lib" / "config.sh")
+        elif config == "stub":
+            (d / "lib" / "config.sh").write_text("# stub: every setting comes from the environment as given\n")
+        return d / "clear-stale-locks.sh"
+
+    def run_cleanup(self, cwd=None, script=SCRIPT, expect=0):
+        """Run a script in the fixture. clear-stale-locks.sh itself is run as
+        its pinned copy. expect=None accepts any exit status."""
+        if script == SCRIPT:
+            script = self.pinned_copy()
         self.spy_log.write_text("")
         proc = subprocess.run(
             ["bash", str(script)], cwd=cwd or self.tmp, env=self.env,
             text=True, capture_output=True, timeout=120,
         )
-        self.assertEqual(proc.returncode, 0, proc.stderr)
+        if expect is not None:
+            self.assertEqual(proc.returncode, expect, proc.stderr)
         return proc
 
     def calls(self, tool):
@@ -337,7 +413,7 @@ class SixReproducedLosses(CleanupFixture):
     def test_loss_4_lock_prefix_with_a_space(self):
         self.loose_ref("held", age_hours=1)
         self.env["LOCK_PREFIX"] = f"{self.repo}/.git/refs/heads/held {self.prefix}"
-        self.run_cleanup()
+        self.run_cleanup(expect=None)
         self.assertIn("held", self.branches())
         self.assertEqual(self.rm_targets(), [])
 
@@ -345,7 +421,7 @@ class SixReproducedLosses(CleanupFixture):
         self.loose_ref("claimed-1.txt", age_hours=30)
         self.loose_ref("waiting-human-old.txt", age_hours=8 * 24)
         self.env["CLAIMS_DIR"] = str(self.repo / ".git" / "refs" / "heads")
-        self.run_cleanup()
+        self.run_cleanup(expect=None)
         self.assertLessEqual({"claimed-1.txt", "waiting-human-old.txt"}, self.branches())
         self.assertEqual(self.rm_targets(), [])
 
@@ -372,7 +448,6 @@ class KeptSingleFileRemovals(CleanupFixture):
     def setUp(self):
         super().setUp()
         self.heartbeats = self.state / "heartbeats"
-        self.heartbeats.mkdir()
         self.claims = self.state / "claims"
         self.lock_prefix = self.env["LOCK_PREFIX"]
         self.elsewhere = self.tmp / "elsewhere"
@@ -407,25 +482,36 @@ class KeptSingleFileRemovals(CleanupFixture):
         self.assertFalse(old.exists())
         self.assertTrue(new.exists())
 
+    def assert_left_with_warning(self, proc, *names):
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        for name in names:
+            self.assertIn(f"NOT removed, left in place: {name}", proc.stderr)
+        self.assertIn("NOT cleared in this run", proc.stderr)
+        log = (self.tmp / "logs" / "lock-cleanup.log").read_text()
+        self.assertIn("WARNING: NOT removed", log)
+        self.assertNotRegex(log, r"\] (Removed|Auto-cleared)")
+
     def test_link_at_a_lock_path_is_left_and_so_is_its_target(self):
         target = self.elsewhere / "someone-elses.txt"
         target.write_text(str(self.dead_pid()))
         self.set_age(target, 1)
         lock = self._lock("linked")
         lock.symlink_to(target)
-        self.run_cleanup()
+        proc = self.run_cleanup(expect=1)
         self.assertTrue(lock.is_symlink())
         self.assertTrue(target.is_file())
         self.assertEqual(self.rm_targets(), [])
+        self.assert_left_with_warning(proc, f"lock '{lock.name}' (not a regular file)")
 
     def test_folder_at_a_lock_path_is_left(self):
         lock = self._lock("folder")
         lock.mkdir()
         (lock / "inside.txt").write_text("x")
         self.set_age(lock, 1)
-        self.run_cleanup()
+        proc = self.run_cleanup(expect=1)
         self.assertTrue((lock / "inside.txt").is_file())
         self.assertEqual(self.rm_targets(), [])
+        self.assert_left_with_warning(proc, f"lock '{lock.name}' (not a regular file)")
 
     # ── heartbeats ─────────────────────────────────────────────────────────
     def test_stale_heartbeat_without_a_lock_is_removed(self):
@@ -449,11 +535,13 @@ class KeptSingleFileRemovals(CleanupFixture):
         # A dead process's lock also names the linked heartbeat.
         pid = link.name[len("heartbeat-"):-len(".txt")]
         self._lock("job").write_text(pid)
-        self.run_cleanup()
+        proc = self.run_cleanup(expect=1)
         self.assertTrue(link.is_symlink())
         self.assertTrue(target.is_file())
         self.assertTrue((folder / "inside.txt").is_file())
         self.assertEqual(self.rm_targets(), [str(self._lock("job"))])
+        self.assertIn(f"NOT removed, left in place: heartbeat '{link.name}' (not a regular file)", proc.stderr)
+        self.assertIn(f"NOT removed, left in place: heartbeat '{folder.name}' (not a regular file)", proc.stderr)
 
     # ── waiting-human marker ───────────────────────────────────────────────
     def _human_reply(self, issue):
@@ -485,38 +573,256 @@ class KeptSingleFileRemovals(CleanupFixture):
         (folder / "inside.txt").write_text("x")
         self._human_reply(7)
         self._human_reply(8)
-        self.run_cleanup()
+        proc = self.run_cleanup(expect=1)
+        self.assert_left_with_warning(proc, "marker 'waiting-human-7.txt' (not a regular file)",
+                                      "marker 'waiting-human-8.txt' (not a regular file)")
         self.assertTrue((self.claims / "waiting-human-7.txt").is_symlink())
         self.assertTrue(target.is_file())
         self.assertTrue((folder / "inside.txt").is_file())
         self.assertEqual(self.rm_targets(), [])
 
-    # ── empty settings ─────────────────────────────────────────────────────
-    def test_nothing_is_removed_when_a_setting_is_empty(self):
-        script = self.stub_config_copy()
-        pid = self.dead_pid()
-        base = dict(self.env, LOGFILE="", IDLE_THRESHOLD_MIN="5", TRIAGE_MIN_AGE="10", HARD_CAP_MIN="45",
-                    HEARTBEAT_DIR=str(self.heartbeats), CLAIMS_DIR=str(self.claims), ACTIVE_DIR="",
-                    WORKSPACES_DIR="", BOT_NAME="bot")
-        cwd = self.tmp / "cwd"
-        cwd.mkdir()
-        (cwd / "-job.lock").write_text(str(pid))
-        (cwd / f"heartbeat-{pid}.txt").write_text("")
-        (cwd / "waiting-human-7.txt").write_text("")
-        self._human_reply(7)
-        for empty in ("LOCK_PREFIX", "HEARTBEAT_DIR", "CLAIMS_DIR"):
-            with self.subTest(empty=empty):
-                self.env = dict(base, **{empty: ""})
-                lock = self._lock("job")
-                if empty != "LOCK_PREFIX":
-                    lock.write_text(str(pid))
-                self.run_cleanup(cwd=cwd, script=script)
-                targets = self.rm_targets()
-                self.assertTrue(all(t.startswith(str(self.tmp / "locks")) for t in targets), targets)
-                if empty == "HEARTBEAT_DIR":
-                    self.assertEqual(targets, [str(lock)])
-                for name in ("-job.lock", f"heartbeat-{pid}.txt", "waiting-human-7.txt"):
-                    self.assertTrue((cwd / name).is_file(), name)
+    def test_live_lock_with_a_fresh_heartbeat_is_left(self):
+        # A child of the test stands in for an agent: old enough to be looked
+        # at (6 minutes), under the hard cap, with a heartbeat just written.
+        child = subprocess.Popen(["sleep", "300"])
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        lock = self._lock("live")
+        lock.write_text(str(child.pid))
+        self.set_age(lock, 0.1)
+        hb = self.heartbeats / f"heartbeat-{child.pid}.txt"
+        hb.write_text("")
+        proc = self.run_cleanup()
+        self.assertTrue(lock.is_file())
+        self.assertTrue(hb.is_file())
+        self.assertIsNone(child.poll(), "the live process was killed")
+        self.assertEqual(self.rm_targets(), [])
+        self.assertEqual(proc.stderr, "")
+
+
+class PinnedLocations(CleanupFixture):
+    """Ruling C: the script removes only in the three pinned places, and only
+    when the configuration names exactly those places."""
+
+    DEAD = "99999999"
+
+    def setUp(self):
+        super().setUp()
+        self.heartbeats = self.state / "heartbeats"
+        self.claims = self.state / "claims"
+        self.refs = self.repo / ".git" / "refs" / "heads"
+        self.set_comments(7, [{"user": {"login": "a-human"}, "created_at": "2099-01-01T00:00:00Z"}])
+
+    def _stale_set(self):
+        """A stale lock, heartbeat and answered marker in the pinned places."""
+        lock = Path(f"{self.pins()['PIN_LOCK_PREFIX']}-job.lock")
+        lock.write_text("")
+        self.set_age(lock, 1)
+        hb = self.heartbeats / f"heartbeat-{self.DEAD}.txt"
+        hb.write_text("")
+        marker = self.claims / "waiting-human-7.txt"
+        marker.write_text("")
+        return [lock, hb, marker]
+
+    def assert_refused(self, proc, setting):
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertIn("configuration differs from the pinned locations", proc.stderr)
+        self.assertIn(setting, proc.stderr)
+        self.assertIn("nothing was removed", proc.stderr)
+        self.assertEqual(self.rm_targets(), [])
+        self.assertEqual(self.calls("gh"), [])
+
+    # ── redirected configuration ───────────────────────────────────────────
+    def test_setting_pointed_into_refs_removes_nothing_and_fails(self):
+        cases = {
+            "LOCK_PREFIX": (str(self.refs / "slam"), "slam-job.lock"),
+            "HEARTBEAT_DIR": (str(self.refs), f"heartbeat-{self.DEAD}.txt"),
+            "CLAIMS_DIR": (str(self.refs), "waiting-human-7.txt"),
+        }
+        self.env["SLACK_BOT_TOKEN"] = "xoxb-fixture"
+        self.env["BOT_OPS_CHANNEL_ID"] = "C0FIXTURE"
+        base = dict(self.env)
+        for setting, (value, branch) in cases.items():
+            with self.subTest(setting=setting):
+                # git refuses a branch name ending in .lock, so the entry is
+                # written as a ref file by hand; all three are checked as files.
+                ref = self.refs / branch
+                ref.write_text(self.git("rev-parse", "HEAD"))
+                self.set_age(ref, 30)
+                stale = self._stale_set()
+                self.env = dict(base, **{setting: value})
+                proc = self.run_cleanup(expect=3)
+                self.assert_refused(proc, f"{setting} is '{value}'")
+                self.assertTrue(ref.is_file(), f"{ref} was removed")
+                if not branch.endswith(".lock"):
+                    self.assertIn(branch, self.branches())
+                for f in stale:
+                    self.assertTrue(f.is_file(), f)
+                self.assertIn("WARNING: configuration differs", (self.tmp / "logs" / "lock-cleanup.log").read_text())
+                self.assertEqual(len(self.calls("curl")), 1, "no alert was sent")
+
+    def test_empty_setting_removes_nothing_and_fails(self):
+        script = self.pinned_copy(config="stub")
+        full = dict(self.env, LOCK_PREFIX=self.pins()["PIN_LOCK_PREFIX"], HEARTBEAT_DIR=str(self.heartbeats),
+                    CLAIMS_DIR=str(self.claims), IDLE_THRESHOLD_MIN="5", TRIAGE_MIN_AGE="10", HARD_CAP_MIN="45",
+                    BOT_NAME="bot")
+        stale = self._stale_set()
+        for setting in ("LOCK_PREFIX", "HEARTBEAT_DIR", "CLAIMS_DIR"):
+            with self.subTest(empty=setting):
+                self.env = dict(full, **{setting: ""})
+                self.assert_refused(self.run_cleanup(script=script, expect=3), f"{setting} is ''")
+            with self.subTest(unset=setting):
+                self.env = {k: v for k, v in full.items() if k != setting}
+                self.assert_refused(self.run_cleanup(script=script, expect=3), f"{setting} is ''")
+        for f in stale:
+            self.assertTrue(f.is_file(), f)
+        # Control: the same copy with every setting right does remove them.
+        self.env = full
+        self.run_cleanup(script=script)
+        for f in stale:
+            self.assertFalse(f.exists(), f)
+
+    def test_missing_config_file_removes_nothing_and_fails(self):
+        script = self.pinned_copy(config="none")
+        self.env.update(LOCK_PREFIX=self.pins()["PIN_LOCK_PREFIX"], HEARTBEAT_DIR=str(self.heartbeats),
+                        CLAIMS_DIR=str(self.claims))
+        stale = self._stale_set()
+        proc = self.run_cleanup(script=script, expect=3)
+        self.assert_refused(proc, "lib/config.sh could not be read")
+        for f in stale:
+            self.assertTrue(f.is_file(), f)
+
+    def test_the_real_script_refuses_a_configuration_that_is_not_production(self):
+        """The file as committed, pins untouched, in a fixture whose settings
+        name the fixture's folders: it must not fall back to either set."""
+        if not any(l.startswith("readonly PIN_") for l in SCRIPT.read_text().splitlines()):
+            self.fail("the script has no pinned locations")
+        self.env.update(LOCK_PREFIX=self.pins()["PIN_LOCK_PREFIX"], HEARTBEAT_DIR=str(self.heartbeats),
+                        CLAIMS_DIR=str(self.claims))
+        stale = self._stale_set()
+        d = self.tmp / "real-scripts"
+        (d / "lib").mkdir(parents=True)
+        shutil.copy(SCRIPT, d / "clear-stale-locks.sh")
+        shutil.copy(SCRIPT.parent / "lib" / "config.sh", d / "lib" / "config.sh")
+        proc = self.run_cleanup(script=d / "clear-stale-locks.sh", expect=3)
+        self.assert_refused(proc, "pinned '/tmp/slam-bot'")
+        for f in stale:
+            self.assertTrue(f.is_file(), f)
+        self.assertEqual(self.calls("find"), [])
+
+    def test_pins_cannot_be_moved_by_the_environment_or_the_config_file(self):
+        script = self.pinned_copy(config="stub")
+        (script.parent / "lib" / "config.sh").write_text(
+            f'PIN_HEARTBEAT_DIR="{self.refs}"\nHEARTBEAT_DIR="{self.refs}"\n'
+            'LOCK_PREFIX="$WANT_LOCK_PREFIX"\nCLAIMS_DIR="$WANT_CLAIMS_DIR"\n')
+        self.loose_ref(f"heartbeat-{self.DEAD}.txt", age_hours=30)
+        self.env.update(PIN_HEARTBEAT_DIR=str(self.refs), WANT_LOCK_PREFIX=self.pins()["PIN_LOCK_PREFIX"],
+                        WANT_CLAIMS_DIR=str(self.claims))
+        proc = self.run_cleanup(script=script, expect=3)
+        self.assert_refused(proc, f"HEARTBEAT_DIR is '{self.refs}'")
+        self.assertIn(f"heartbeat-{self.DEAD}.txt", self.branches())
+
+    # ── links in the pinned path ───────────────────────────────────────────
+    def _replace_with_link(self, folder, holding):
+        """Move the folder aside, fill it, and put a link to it at its path."""
+        away = self.tmp / "away" / folder.name
+        away.parent.mkdir(exist_ok=True)
+        shutil.move(str(folder), str(away))
+        folder.symlink_to(away)
+        files = []
+        for name, text, age in holding:
+            f = away / name
+            f.write_text(text)
+            if age:
+                self.set_age(f, age)
+            files.append(f)
+        return files
+
+    def test_pinned_parent_replaced_by_a_link_removes_nothing(self):
+        cases = {
+            "locks": (self.tmp / "locks", [(f"{self.prefix}-job.lock", "", 1)], "lock"),
+            "heartbeats": (self.heartbeats, [(f"heartbeat-{self.DEAD}.txt", "", 0)], "heartbeat"),
+            "claims": (self.claims, [("waiting-human-7.txt", "", 0)], "marker"),
+        }
+        for label, (folder, holding, kind) in cases.items():
+            with self.subTest(parent=label):
+                files = self._replace_with_link(folder, holding)
+                proc = self.run_cleanup(expect=1)
+                for f in files:
+                    self.assertTrue(f.is_file(), f)
+                    self.assertIn(f"NOT removed, left in place: {kind} '{f.name}'", proc.stderr)
+                self.assertIn("reached through a link", proc.stderr)
+                self.assertEqual(self.rm_targets(), [])
+                self.assertNotRegex((self.tmp / "logs" / "lock-cleanup.log").read_text(), r"\] (Removed|Auto-cleared)")
+                folder.unlink()
+                shutil.move(str(self.tmp / "away" / folder.name), str(folder))
+                for f in holding:
+                    (folder / f[0]).unlink()
+
+    def test_link_at_an_upper_part_of_the_pinned_path_removes_nothing(self):
+        files = self._replace_with_link(self.state, [])
+        hb = self.heartbeats / f"heartbeat-{self.DEAD}.txt"
+        hb.write_text("")
+        marker = self.claims / "waiting-human-7.txt"
+        marker.write_text("")
+        proc = self.run_cleanup(expect=1)
+        self.assertTrue(hb.is_file())
+        self.assertTrue(marker.is_file())
+        self.assertEqual(self.rm_targets(), [])
+        self.assertEqual(proc.stderr.count("reached through a link"), 2)
+
+    def test_name_outside_the_bots_pattern_is_left(self):
+        odd = [self.heartbeats / "heartbeat-12x.txt", self.heartbeats / "heartbeat-.txt",
+               self.claims / "waiting-human-abc.txt", self.claims / "waiting-human-7.txt.bak",
+               self.claims / "claimed-C1-1.txt", self.claims / "cooldown-7.txt",
+               self.tmp / "locks" / f"{self.prefix}-gh-count-1", self.tmp / "locks" / "other-job.lock"]
+        for f in odd:
+            f.write_text("")
+            self.set_age(f, 30)
+        self.set_comments("abc", [{"user": {"login": "a-human"}, "created_at": "2099-01-01T00:00:00Z"}])
+        self.run_cleanup(expect=None)
+        for f in odd:
+            self.assertTrue(f.is_file(), f)
+        self.assertEqual(self.rm_targets(), [])
+
+    # ── the folder is held through the removal ─────────────────────────────
+    def test_parent_swapped_between_check_and_removal_cannot_redirect_it(self):
+        hb = self.heartbeats / f"heartbeat-{self.DEAD}.txt"
+        hb.write_text("held")
+        decoy = self.tmp / "decoy"
+        decoy.mkdir()
+        (decoy / hb.name).write_text("someone else's")
+        held = self.tmp / "held"
+        # Run by the rm spy after every check has passed and before the real rm.
+        self.env["RM_SPY_HOOK"] = f'mv "{self.heartbeats}" "{held}" && mv "{decoy}" "{self.heartbeats}"'
+        self.run_cleanup()
+        self.assertEqual(self.rm_targets(), [str(hb)])
+        self.assertEqual((self.heartbeats / hb.name).read_text(), "someone else's")
+        self.assertFalse((held / hb.name).exists(), "the removal did not act in the folder it held")
+
+    def test_failed_rm_is_not_reported_as_cleared(self):
+        stale = self._stale_set()
+        self.env["RM_SPY_HOOK"] = "exit 1"
+        proc = self.run_cleanup(expect=1)
+        for f in stale:
+            self.assertTrue(f.is_file(), f)
+            self.assertIn(f"'{f.name}' (rm failed)", proc.stderr)
+        self.assertIn("3 stale file(s) were found and NOT cleared", proc.stderr)
+        log = (self.tmp / "logs" / "lock-cleanup.log").read_text()
+        self.assertNotRegex(log, r"\] (Removed|Auto-cleared)")
+        self.assertEqual(log.count("WARNING: NOT removed"), 3)
+
+    def test_valid_stale_files_in_the_pinned_places_are_removed(self):
+        stale = self._stale_set()
+        proc = self.run_cleanup()
+        for f in stale:
+            self.assertFalse(f.exists(), f)
+        self.assertEqual(sorted(self.rm_targets()), sorted(str(f) for f in stale))
+        self.assert_rm_only_single_files()
+        self.assertEqual(proc.stderr, "")
+        log = (self.tmp / "logs" / "lock-cleanup.log").read_text()
+        self.assertIn("Removed orphan lock for job", log)
+        self.assertIn("Auto-cleared waiting-human-7", log)
 
 
 class NothingElseIsRemoved(CleanupFixture):
@@ -716,7 +1022,7 @@ class HealthReport(CleanupFixture):
 
 
 class StaticChecks(unittest.TestCase):
-    KEPT = '  rm -f -- "$2"'
+    KEPT = '    rm -f -- "./$NAME" || exit 25'
 
     def _code(self, name):
         path = SCRIPT.parent / name
@@ -741,18 +1047,38 @@ class StaticChecks(unittest.TestCase):
             with self.subTest(script=name, check="no git"):
                 self.assertFalse([l for l in code if re.search(r"(^|[\s;&|(])git\s", l)])
 
-    def test_the_one_rm_sits_behind_the_regular_file_and_empty_checks(self):
+    def test_the_one_rm_sits_behind_the_held_folder_and_regular_file_checks(self):
         code = self._code("clear-stale-locks.sh")
         self.assertEqual(code.count(self.KEPT), 1)
         i = code.index(self.KEPT)
-        self.assertEqual(code[i - 3:i + 2], [
-            "remove_bot_file() {",
-            '  [ -n "$1" ] && [ -n "$2" ] || return 0',
-            '  [ -f "$2" ] && [ ! -L "$2" ] || return 0',
+        self.assertEqual(code[i - 7:i + 3], [
+            "  (",
+            '    cd -P -- "$DIR" 2>/dev/null || exit 20',
+            '    [ "$(pwd -P)" = "$DIR" ] || exit 21',
+            '    all_real_folders "$DIR" || exit 22',
+            '    [ . -ef "$DIR" ] || exit 23',
+            'if [ ! -e "./$NAME" ] && [ ! -L "./$NAME" ]; then exit 1; fi'.rjust(64),
+            '    [ -f "./$NAME" ] && [ ! -L "./$NAME" ] || exit 24',
             self.KEPT,
-            "}",
+            '    [ ! -e "./$NAME" ] && [ ! -L "./$NAME" ] || exit 26',
+            "  )",
         ])
         self.assertNotIn(self.KEPT, self._code("bot-health-check.sh"))
+
+    def test_pinned_locations_are_literals_set_once_before_the_config_is_read(self):
+        code = self._code("clear-stale-locks.sh")
+        pins = [l for l in code if re.search(r"\bPIN_(LOCK_PREFIX|HEARTBEAT_DIR|CLAIMS_DIR)=", l)]
+        self.assertEqual(pins, [
+            'readonly PIN_LOCK_PREFIX="/tmp/slam-bot"',
+            'readonly PIN_HEARTBEAT_DIR="/opt/slam-bot/state/heartbeats"',
+            'readonly PIN_CLAIMS_DIR="/opt/slam-bot/state/claims"',
+        ])
+        source = next(i for i, l in enumerate(code) if "lib/config.sh" in l and "source" in l)
+        self.assertLess(code.index(pins[-1]), source)
+        check = next(i for i, l in enumerate(code) if l.startswith('if [ -n "$MISMATCH" ]'))
+        first_loop = next(i for i, l in enumerate(code) if l.startswith("for LOCK in"))
+        self.assertLess(source, check)
+        self.assertLess(check, first_loop)
 
     def test_lock_prefix_is_quoted_wherever_it_is_used(self):
         for line in self._code("clear-stale-locks.sh"):
