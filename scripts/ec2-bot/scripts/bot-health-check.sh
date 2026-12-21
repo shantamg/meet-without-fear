@@ -11,8 +11,14 @@ LOGFILE="$LOGDIR/bot-health-check.log"
 ALERTS=""
 
 NL=$'\n'
-log() { echo "[$(date)] $1" >> "$LOGFILE"; }
+# A log line that cannot be written must not stop the health check.
+log() { { echo "[$(date)] $1" >> "$LOGFILE"; } 2>/dev/null || true; }
 alert() { ALERTS="${ALERTS}${NL}$1"; log "ALERT: $1"; }
+
+if [ ! -d "$LOGDIR" ]; then
+  echo "bot-health-check: log folder missing: $LOGDIR (nothing can be logged; the check carries on)" >&2
+  alert "Log folder missing: $LOGDIR — the bot's scripts cannot write their logs"
+fi
 
 log "=== Bot health check starting ==="
 
@@ -78,8 +84,13 @@ ZOMBIES=$(ps aux 2>/dev/null | awk '$8 == "Z"' | wc -l)
 # ---------------------------------------------------------------------------
 # 4. Log folder (nothing is deleted here; logrotate rotates /var/log/slam-bot/*.log)
 # ---------------------------------------------------------------------------
-LOG_SIZE=$(du -sh "$LOGDIR" 2>/dev/null | awk '{print $1}')
-LOG_COUNT=$(find "$LOGDIR" -type f | wc -l)
+if [ -d "$LOGDIR" ]; then
+  LOG_SIZE=$(du -sh "$LOGDIR" 2>/dev/null | awk '{print $1}' || true)
+  LOG_COUNT=$(find "$LOGDIR" -type f 2>/dev/null | wc -l || true)
+else
+  LOG_SIZE="missing"
+  LOG_COUNT=0
+fi
 log "Log dir: $LOG_SIZE across $LOG_COUNT files"
 
 # ---------------------------------------------------------------------------
@@ -147,7 +158,7 @@ fi
 # ---------------------------------------------------------------------------
 # 9. Claim file report
 # ---------------------------------------------------------------------------
-CLAIM_COUNT=$(find "$CLAIMS_DIR" -name "claimed-*.txt" 2>/dev/null | wc -l)
+CLAIM_COUNT=$(find "$CLAIMS_DIR" -name "claimed-*.txt" 2>/dev/null | wc -l || true)
 log "Claim files: $CLAIM_COUNT"
 [ "$CLAIM_COUNT" -gt 500 ] && alert "Claim directory growing large: $CLAIM_COUNT files"
 
@@ -155,13 +166,15 @@ log "Claim files: $CLAIM_COUNT"
 # 10. What accumulates (read-only; nothing in the bot's housekeeping deletes these)
 # ---------------------------------------------------------------------------
 # "<entries> entries, <size>" for the entries directly inside folder $1 whose
-# name matches $2, or "none" when the folder is missing. Counts and sizes only.
+# name matches $2, or "missing" when the folder is not there. The folder $1
+# names is resolved once, so a link to a folder counts that folder's entries;
+# links found inside it are counted as entries and never followed.
 tally() {
-  local DIR="$1" NAME="$2" COUNT SIZE
-  [ -n "$DIR" ] && [ -d "$DIR" ] || { echo "none"; return 0; }
-  COUNT=$(find "$DIR" -mindepth 1 -maxdepth 1 -name "$NAME" 2>/dev/null | wc -l || true)
-  SIZE=$(find "$DIR" -mindepth 1 -maxdepth 1 -name "$NAME" -exec du -sck {} + 2>/dev/null | awk '$2 == "total" { kb += $1 } END { printf "%dK", kb }' || true)
-  echo "${COUNT} entries, ${SIZE:-0K}"
+  local DIR="$1" NAME="$2" ROOT COUNT SIZE
+  [ -n "$DIR" ] && ROOT=$(realpath -e -- "$DIR" 2>/dev/null) && [ -d "$ROOT" ] || { echo "missing"; return 0; }
+  COUNT=$(find "$ROOT" -mindepth 1 -maxdepth 1 -name "$NAME" 2>/dev/null | wc -l || true)
+  SIZE=$(find "$ROOT" -mindepth 1 -maxdepth 1 -name "$NAME" -exec du -sck {} + 2>/dev/null | awk '$2 == "total" { kb += $1 } END { printf "%dK", kb }' || true)
+  echo "${COUNT:-0} entries, ${SIZE:-0K}"
 }
 
 AGENT_TALLY=$(tally "$ACTIVE_DIR" "agent-*")

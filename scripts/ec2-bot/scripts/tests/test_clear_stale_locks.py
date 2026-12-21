@@ -581,12 +581,63 @@ class HealthReport(CleanupFixture):
         self.assertIn("Accumulating: Agent folders: 2 entries", log)
         self.assertIn("=== Bot health check complete ===", log)
 
-    def test_report_says_none_for_missing_folders(self):
+    def test_missing_agent_folder_reads_missing(self):
         self.env["ACTIVE_DIR"] = str(self.tmp / "no-such-folder")
         self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
         text = self._report()
-        self.assertIn("Agent folders: none", text)
-        self.assertIn("Archived agents: none", text)
+        self.assertIn("Agent folders: missing", text)
+        self.assertIn("Archived agents: missing", text)
+
+    def test_linked_root_counts_the_same_as_the_direct_path(self):
+        real = self.tmp / "real-active"
+        (real / "agent-1").mkdir(parents=True)
+        (real / "agent-1" / "stream.log").write_text("x" * 5000)
+        link = self.tmp / "active-link"
+        link.symlink_to(real)
+        seen = {}
+        for label, path in (("direct", real), ("linked", link)):
+            self.env["ACTIVE_DIR"] = str(path)
+            self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
+            seen[label] = re.search(r"Agent folders: ([^|]+) \|", self._report()).group(1)
+        self.assertRegex(seen["direct"], r"^1 entries, [1-9]\d*K$")
+        self.assertEqual(seen["linked"], seen["direct"])
+
+    def test_links_inside_a_counted_folder_are_not_followed(self):
+        big = self.tmp / "big-elsewhere"
+        big.mkdir()
+        (big / "blob").write_text("x" * 400000)
+        (self.state / "claims" / "claimed-link.txt").symlink_to(big)
+        self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
+        entries, size = re.search(r"Claims folder: (\d+) entries, (\d+)K", self._report()).groups()
+        self.assertEqual(entries, "1")
+        self.assertLess(int(size), 100)
+
+    def test_missing_claims_folder_is_reported_and_the_check_completes(self):
+        shutil.rmtree(self.state / "claims")
+        self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
+        text = self._report()
+        self.assertIn("Claims folder: missing", text)
+        self.assertIn("Claims: 0", text)
+        self.assertFalse((self.state / "claims").exists())
+        self.assertIn("=== Bot health check complete ===", (self.tmp / "logs" / "bot-health-check.log").read_text())
+
+    def test_missing_state_folder_is_reported_and_the_check_completes(self):
+        shutil.rmtree(self.state)
+        self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
+        text = self._report()
+        self.assertIn("State folder: missing", text)
+        self.assertIn("Claims folder: missing", text)
+
+    def test_missing_log_folder_is_reported_and_the_check_completes(self):
+        logs = self.tmp / "logs"
+        shutil.rmtree(logs)
+        proc = self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
+        text = self._report()
+        self.assertIn(f"Log folder missing: {logs}", text)
+        self.assertIn("Log folder: 0 files, missing", text)
+        self.assertIn(f"log folder missing: {logs}", proc.stderr)
+        self.assertFalse(logs.exists(), "the script created the log folder")
+        self.assertEqual(self.rm_targets(), [])
 
 
 class StaticChecks(unittest.TestCase):
