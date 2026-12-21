@@ -573,7 +573,7 @@ class HealthReport(CleanupFixture):
         self.assertRegex(text, r"Claims folder: 3 entries, \d+K")
         self.assertRegex(text, r"State folder: 1 entries, \d+K")
         self.assertRegex(text, r"Bot temp files in /tmp: \d+ entries, \d+K")
-        self.assertRegex(text, r"Log folder: \d+ files, \S+")
+        self.assertRegex(text, r"Log folder: \d+ entries, \d+K")
         self.assertTrue(old_log.is_file(), "an old log was deleted")
         self.assertEqual(self.rm_targets(), [])
         self.assert_rm_only_single_files()
@@ -617,7 +617,7 @@ class HealthReport(CleanupFixture):
         self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
         text = self._report()
         self.assertIn("Claims folder: missing", text)
-        self.assertIn("Claims: 0", text)
+        self.assertIn("Claims: missing", text)
         self.assertFalse((self.state / "claims").exists())
         self.assertIn("=== Bot health check complete ===", (self.tmp / "logs" / "bot-health-check.log").read_text())
 
@@ -634,10 +634,84 @@ class HealthReport(CleanupFixture):
         proc = self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
         text = self._report()
         self.assertIn(f"Log folder missing: {logs}", text)
-        self.assertIn("Log folder: 0 files, missing", text)
+        self.assertIn("Log folder: missing", text)
+        self.assertEqual(text.count("Log folder missing"), 1)
         self.assertIn(f"log folder missing: {logs}", proc.stderr)
         self.assertFalse(logs.exists(), "the script created the log folder")
         self.assertEqual(self.rm_targets(), [])
+
+
+    # ── one way of counting ────────────────────────────────────────────────
+    def _fields(self, text):
+        return {k: re.search(k + r": ([^|\n]+?)(?: \||\n|$)", text).group(1)
+                for k in ("Logs", "Claims", "Log folder", "Claims folder")}
+
+    def test_linked_log_and_claims_folders_count_the_same_as_direct(self):
+        logs = self.tmp / "logs"
+        (logs / "a.log").write_text("x" * 5000)
+        (logs / "b.log").write_text("x" * 5000)
+        (self.state / "claims" / "claimed-C123-123.456.txt").write_text("")
+        health_log = logs / "bot-health-check.log"
+        seen = {}
+        for label in ("direct", "linked"):
+            if label == "linked":
+                for name, real in (("logs-link", logs), ("claims-link", self.state / "claims")):
+                    (self.tmp / name).symlink_to(real)
+                self.env["BOT_LOG_DIR"] = str(self.tmp / "logs-link")
+                self.env["CLAIMS_DIR"] = str(self.tmp / "claims-link")
+            health_log.write_text("")
+            self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
+            seen[label] = self._fields(self._report())
+        self.assertRegex(seen["direct"]["Logs"], r"^3 entries, [1-9]\d*K$")
+        self.assertEqual(seen["direct"]["Log folder"], seen["direct"]["Logs"])
+        self.assertEqual(seen["direct"]["Claims"], "1")
+        self.assertRegex(seen["direct"]["Claims folder"], r"^1 entries, ")
+        self.assertEqual(seen["linked"], seen["direct"])
+
+    def test_a_name_with_a_newline_counts_once(self):
+        claims = self.state / "claims"
+        (claims / "claimed-a\nb.txt").write_text("")
+        (claims / "claimed-two words.txt").write_text("")
+        self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
+        fields = self._fields(self._report())
+        self.assertEqual(fields["Claims"], "2")
+        self.assertRegex(fields["Claims folder"], r"^2 entries, ")
+
+    @unittest.skipIf(os.geteuid() == 0, "root can list any folder")
+    def test_unreadable_folder_reads_unreadable(self):
+        claims = self.state / "claims"
+        (claims / "claimed-a.txt").write_text("")
+        claims.chmod(0)
+        self.addCleanup(claims.chmod, 0o755)
+        self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
+        fields = self._fields(self._report())
+        self.assertEqual(fields["Claims"], "unreadable")
+        self.assertEqual(fields["Claims folder"], "unreadable")
+
+    @unittest.skipIf(os.geteuid() == 0, "root can write anywhere")
+    def test_failed_log_write_is_said_once_on_stderr_and_in_the_report(self):
+        logs = self.tmp / "logs"
+        health_log = logs / "bot-health-check.log"
+        for label in ("read-only folder", "read-only file"):
+            with self.subTest(case=label):
+                if label == "read-only folder":
+                    logs.chmod(0o555)
+                    self.addCleanup(logs.chmod, 0o755)
+                else:
+                    logs.chmod(0o755)
+                    health_log.write_text("")
+                    health_log.chmod(0o444)
+                proc = self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
+                text = self._report()
+                self.assertEqual(text.count(f"Log not writable: {health_log}"), 1, text)
+                self.assertEqual(proc.stderr.count(f"log not writable: {health_log}"), 1, proc.stderr)
+                self.assertEqual(health_log.read_text() if health_log.exists() else "", "")
+                self.assertEqual(oct(logs.stat().st_mode & 0o777), "0o555" if label == "read-only folder" else "0o755")
+
+    def test_no_warning_when_the_log_is_written(self):
+        proc = self.run_cleanup(script=SCRIPT.parent / "bot-health-check.sh")
+        self.assertNotIn("not writable", self._report())
+        self.assertNotIn("not writable", proc.stderr)
 
 
 class StaticChecks(unittest.TestCase):
