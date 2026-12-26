@@ -1066,7 +1066,8 @@ export function ChatInterface({
       }
       ListEmptyComponent={emptyStateElement}
       showsVerticalScrollIndicator={false}
-      keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+      // Web: 'on-drag' blurs the input on every scroll event, our own auto-scroll included, and drops typed text.
+      keyboardDismissMode={Platform.OS === 'web' ? 'none' : Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
       keyboardShouldPersistTaps="handled"
       testID="chat-message-list"
       onStartReached={handleEndReached}
