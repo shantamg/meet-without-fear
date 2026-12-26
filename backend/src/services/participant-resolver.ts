@@ -128,8 +128,28 @@ export async function getCoParticipants(seat: Seat): Promise<CoParticipant[]> {
  * still need "the partner". Null when there is none, or more than one.
  */
 export async function getPartnerParticipant(seat: Seat): Promise<CoParticipant | null> {
-  const present = (await getCoParticipants(seat)).filter(p => p.kind === 'human' && !p.leftAt);
+  return onlyPresentHuman(await getCoParticipants(seat));
+}
+
+function onlyPresentHuman(others: CoParticipant[]): CoParticipant | null {
+  const present = others.filter(p => p.kind === 'human' && !p.leftAt);
   return present.length === 1 ? present[0] : null;
+}
+
+/** getPartnerParticipant for one user's seats in many sessions, in one statement: session id → partner or null. */
+export async function getPartnerParticipants(
+  sessionIds: string[],
+  userId: string,
+): Promise<Map<string, CoParticipant | null>> {
+  if (sessionIds.length === 0) return new Map();
+  const rows = await prisma.$queryRaw<Array<CoParticipant & { sessionId: string }>>`
+    SELECT v.session_id AS "sessionId", v.co_user_id AS "userId", v.co_kind::text AS kind,
+           v.co_display_name AS "displayName", v.co_joined_at AS "joinedAt", v.co_left_at AS "leftAt"
+    FROM v_co_participant v
+    WHERE v.session_id = ANY(${sessionIds}::uuid[]) AND v.user_id = ${userId}::uuid`;
+  const bySession = new Map<string, CoParticipant[]>(sessionIds.map(id => [id, []]));
+  for (const { sessionId, ...coParticipant } of rows) bySession.get(sessionId)?.push(coParticipant);
+  return new Map([...bySession].map(([id, others]) => [id, onlyPresentHuman(others)]));
 }
 
 /**
