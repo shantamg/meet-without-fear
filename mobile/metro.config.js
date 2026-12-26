@@ -46,6 +46,8 @@ const isE2EMode = process.env.EXPO_PUBLIC_E2E_MODE === 'true';
 
 const expoPackageDir = path.dirname(require.resolve('expo/package.json', { paths: [projectRoot] }));
 
+const lucideDir = path.resolve(path.dirname(require.resolve('lucide-react-native')), '../..');
+
 const sentryNodeModules = path.join(
   path.dirname(require.resolve('@sentry/react-native/package.json', { paths: [projectRoot] })),
   'node_modules',
@@ -67,6 +69,12 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
       filePath: path.resolve(workspaceRoot, 'shared/src/index.ts'),
       type: 'sourceFile',
     };
+  }
+
+  // One file per icon: scripts/babel-plugin-lucide-icons.js rewrites the imports to these paths.
+  if (moduleName.startsWith('lucide-react-native/icons/')) {
+    const icon = moduleName.slice('lucide-react-native/icons/'.length);
+    return { filePath: path.join(lucideDir, 'dist/esm/icons', `${icon}.js`), type: 'sourceFile' };
   }
 
   // Expo's web HMR client expects the pretty-format@29 CJS export shape.
@@ -97,6 +105,12 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
       filePath: path.resolve(projectRoot, 'src/shims/sentry-web.ts'),
       type: 'sourceFile',
     };
+  }
+
+  // --- Web: Mixpanel without its session recorder ---
+  // The package's default build carries rrweb for session replay (about 70% of its size), which the app never turns on.
+  if (platform === 'web' && moduleName === 'mixpanel-browser') {
+    return { filePath: require.resolve('mixpanel-browser/dist/mixpanel-core.cjs.js'), type: 'sourceFile' };
   }
 
   // --- Web: shim Clerk Expo token-cache (uses expo-secure-store, browser-incompatible) ---

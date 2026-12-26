@@ -15,6 +15,8 @@ module.exports = function (api) {
           },
         },
       ],
+      // Not in tests: they mock 'lucide-react-native' as a whole.
+      !isTest && './scripts/babel-plugin-lucide-icons',
       // Exclude reanimated plugin in test environment - it requires react-native-worklets/plugin
       // which is not available and causes "Cannot find module" errors during Jest runs
       !isTest && 'react-native-reanimated/plugin',
