@@ -14,7 +14,6 @@ import type { PrismaClient } from '../../generated/prisma/client';
 import { isTargetShape } from '../../testing/golden/shape';
 import { actingAs, adaAndBob, openTargetRun, type TargetRun } from './target-roles';
 
-const describeTarget = isTargetShape() ? describe : describe.skip;
 jest.setTimeout(120_000);
 
 const PAIRS = 12;
@@ -29,13 +28,15 @@ interface KeptPlan {
   custom: number;
 }
 
-describeTarget('kept plans under row-level security (target, as mwf_app)', () => {
+// Not skipped on another shape, as the other target suites are: a privacy proof that did not run must not pass.
+describe('kept plans under row-level security (target, as mwf_app)', () => {
   let run: TargetRun;
   let ada: string;
   let bob: string;
   let client: PrismaClient;
 
   beforeAll(async () => {
+    if (!isTargetShape()) throw new Error('The kept-plan privacy proof needs the target schema shape (GOLDEN_SHAPE)');
     run = await openTargetRun('FEEL_HEARD_B', `plans_${process.pid}`);
     ({ adaUser: ada, bobUser: bob } = await adaAndBob(run));
   });
