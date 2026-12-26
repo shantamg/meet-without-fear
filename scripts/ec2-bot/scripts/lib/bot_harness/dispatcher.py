@@ -32,6 +32,7 @@ def run_json(cmd: list[str]) -> object | None:
 def gh(config: BotConfig, args: list[str], *, mutate: bool = False) -> object | None:
     if mutate and os.environ.get("BOT_HARNESS_NO_GH_MUTATION") == "1":
         return None
+    COST_TRACE.begin()
     return run_json(["gh", *args])
 
 
@@ -39,7 +40,7 @@ def clear_gh_cache() -> None:
     shutil.rmtree(Path.home() / ".cache" / "gh", ignore_errors=True)
 
 
-def gh_cost_trace_start() -> dict:
+def gh_usage() -> dict:
     raw = run_json(["gh", "api", "rate_limit"])
     resources = raw.get("resources", {}) if isinstance(raw, dict) else {}
     graphql = resources.get("graphql", {}) if isinstance(resources, dict) else {}
@@ -48,31 +49,50 @@ def gh_cost_trace_start() -> dict:
         "graphql": int(graphql.get("used") or 0),
         "rest": int(core.get("used") or 0),
         "reset": int(graphql.get("reset") or 0),
-        "started": int(datetime.now(timezone.utc).timestamp()),
     }
 
 
-def gh_cost_trace_end(config: BotConfig, start: dict) -> None:
-    if not start:
-        return
-    raw = run_json(["gh", "api", "rate_limit"])
-    resources = raw.get("resources", {}) if isinstance(raw, dict) else {}
-    graphql = resources.get("graphql", {}) if isinstance(resources, dict) else {}
-    core = resources.get("core", {}) if isinstance(resources, dict) else {}
-    if int(graphql.get("reset") or 0) != int(start.get("reset") or 0):
-        return
-    now = datetime.now(timezone.utc)
-    append_jsonl(
-        config.bot_state_dir / "api-budget" / f"script-costs-{now.strftime('%Y-%m-%d')}.jsonl",
-        {
-            "ts": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "caller": "workspace-dispatcher.sh",
-            "graphql_cost": int(graphql.get("used") or 0) - int(start.get("graphql") or 0),
-            "rest_cost": int(core.get("used") or 0) - int(start.get("rest") or 0),
-            "duration_sec": int(now.timestamp()) - int(start.get("started") or int(now.timestamp())),
-            "pid": str(os.getpid()),
-        },
-    )
+class CostTrace:
+    """Records one run's GitHub API cost, sampling usage only if the run calls GitHub.
+
+    A run that never calls begin() is recorded as zero cost without the two
+    `gh api rate_limit` requests that measuring it would take.
+    """
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self.started = int(datetime.now(timezone.utc).timestamp())
+        self.before: dict | None = None
+
+    def begin(self) -> None:
+        if self.before is None:
+            self.before = gh_usage()
+
+    def finish(self, config: BotConfig) -> None:
+        graphql_cost = rest_cost = 0
+        if self.before is not None:
+            after = gh_usage()
+            if after["reset"] != self.before["reset"]:
+                return
+            graphql_cost = after["graphql"] - self.before["graphql"]
+            rest_cost = after["rest"] - self.before["rest"]
+        now = datetime.now(timezone.utc)
+        append_jsonl(
+            config.bot_state_dir / "api-budget" / f"script-costs-{now.strftime('%Y-%m-%d')}.jsonl",
+            {
+                "ts": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "caller": "workspace-dispatcher.sh",
+                "graphql_cost": graphql_cost,
+                "rest_cost": rest_cost,
+                "duration_sec": int(now.timestamp()) - self.started,
+                "pid": str(os.getpid()),
+            },
+        )
+
+
+COST_TRACE = CostTrace()
 
 
 def state_file(config: BotConfig) -> GitHubState:
@@ -131,6 +151,7 @@ def duplicate_check(config: BotConfig, issue_number: int, logfile: Path) -> int:
     script = config.bot_scripts_dir / "check-duplicates.sh"
     if not script.exists():
         return 0
+    COST_TRACE.begin()
     proc = subprocess.run([str(script), str(issue_number)], check=False)
     if proc.returncode == 0:
         return 0
@@ -385,16 +406,17 @@ def main(argv: list[str] | None = None) -> int:
     config.claims_dir.mkdir(parents=True, exist_ok=True)
     config.bot_log_dir.mkdir(parents=True, exist_ok=True)
     registry = LabelRegistry(config.registry_file)
-    trace = gh_cost_trace_start()
+    COST_TRACE.reset()
     try:
         if args and args[0] == "--scheduled":
+            COST_TRACE.begin()
             if len(args) < 2:
                 print("--scheduled requires a workspace name", file=sys.stderr)
                 return 2
             return scheduled(config, registry, args[1], args[2] if len(args) > 2 else "Process this scheduled workspace job.", logfile)
         return dispatch_labels(config, registry, logfile)
     finally:
-        gh_cost_trace_end(config, trace)
+        COST_TRACE.finish(config)
 
 
 if __name__ == "__main__":
