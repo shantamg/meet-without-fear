@@ -246,7 +246,9 @@ jobs:
       - name: Build the golden templates (mwf_tfx_*)
         working-directory: backend
         run: |
-          npx tsx src/testing/golden/cli.ts build $(basename -s .json src/testing/golden/__fixtures__/target/*.json)
+          stages=()
+          for f in src/testing/golden/__fixtures__/target/*.json; do stages+=("$(basename "$f" .json)"); done
+          npx tsx src/testing/golden/cli.ts build "${stages[@]}"
           npx tsx src/testing/golden/cli.ts list
 
       # The build rewrites the committed manifests. Seeded ids (uuidv7) and builtAt
