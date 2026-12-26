@@ -1,3 +1,4 @@
+import { hashKey, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { messageKeys, notificationKeys, sessionKeys, stageKeys } from '../hooks/queryKeys';
 
 export function getPersistedMessageRefreshQueryKeys(sessionId: string) {
@@ -6,6 +7,23 @@ export function getPersistedMessageRefreshQueryKeys(sessionId: string) {
     messageKeys.list(sessionId),
     sessionKeys.state(sessionId),
   ];
+}
+
+/**
+ * Mark the keys stale and refetch each of them once: the ones on screen, and those in `refetchEvenInactive`
+ * even when nothing on screen reads them. Calling invalidateQueries and then
+ * refetchQueries for one key sends its request twice: the second call cancels the first, whose request still runs.
+ */
+export function refreshQueryKeys(
+  queryClient: QueryClient,
+  queryKeys: readonly QueryKey[],
+  { refetchEvenInactive = [] }: { refetchEvenInactive?: readonly QueryKey[] } = {}
+) {
+  const evenInactive = new Set(refetchEvenInactive.map(hashKey));
+  const unique = new Map([...queryKeys, ...refetchEvenInactive].map((key) => [hashKey(key), key]));
+  for (const [hash, queryKey] of unique) {
+    queryClient.invalidateQueries({ queryKey, refetchType: evenInactive.has(hash) ? 'all' : 'active' });
+  }
 }
 
 export function getStage2RealtimeInvalidationQueryKeys(sessionId: string) {

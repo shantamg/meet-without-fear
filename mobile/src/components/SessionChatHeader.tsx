@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { Menu, Share2 } from 'lucide-react-native';
 import { ConnectionStatus } from '@meet-without-fear/shared';
-import { createStyles } from '../theme/styled';
+import { createPaletteStyles, type StyleSheets } from '../theme/styled';
 import { designFonts, useAppAppearance } from '../theme';
 import { HeaderBackButton } from './HeaderBackButton';
 
@@ -258,9 +258,11 @@ export function SessionChatHeader({
 // Styles
 // ============================================================================
 
+const sheets: StyleSheets = new WeakMap();
+
 const useStyles = () => {
   const { palette } = useAppAppearance();
-  return createStyles((t) => ({
+  return createPaletteStyles(sheets, palette, (t) => ({
     container: {
       flexDirection: 'row',
       alignItems: 'center',

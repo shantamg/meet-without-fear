@@ -15,7 +15,7 @@ import {
   type StreamMetadata,
 } from '@meet-without-fear/shared';
 import { messageKeys } from './queryKeys';
-import { getPersistedMessageRefreshQueryKeys } from '../utils/realtimeInvalidation';
+import { getPersistedMessageRefreshQueryKeys, refreshQueryKeys } from '../utils/realtimeInvalidation';
 import {
   createMessageCacheAdapter,
   type CachedStreamingMessage,
@@ -258,10 +258,7 @@ export function useStreamingMessage(
     (sessionId: string) => {
       timers.clear('reconciliation');
 
-      for (const queryKey of getPersistedMessageRefreshQueryKeys(sessionId)) {
-        queryClient.invalidateQueries({ queryKey });
-        queryClient.refetchQueries({ queryKey });
-      }
+      refreshQueryKeys(queryClient, [], { refetchEvenInactive: getPersistedMessageRefreshQueryKeys(sessionId) });
 
       timers.set(
         'reconciliation',

@@ -9,7 +9,7 @@
 import { ReactNode, useCallback, useMemo, useState, useEffect, useRef } from 'react';
 import { View, Text, ActivityIndicator, TouchableOpacity, Animated, Modal, ScrollView, AppState, Keyboard, KeyboardAvoidingView, Platform, Share, LayoutChangeEvent, StyleSheet, Alert } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useIsFocused, useRouter } from 'expo-router';
 import { Trash2, X } from 'lucide-react-native';
@@ -122,9 +122,10 @@ import {
   getStage2RealtimeInvalidationQueryKeys,
   getStage3RealtimeInvalidationQueryKeys,
   getStage4RealtimeInvalidationQueryKeys,
+  refreshQueryKeys,
 } from '../utils/realtimeInvalidation';
 import { useToast } from '../contexts/ToastContext';
-import { createStyles } from '../theme/styled';
+import { createPaletteStyles, type StyleSheets } from '../theme/styled';
 import { appWidthStyle, modalPageStyle, useAppAppearance } from '../theme';
 import { WaitingBanner } from '../components/WaitingBanner';
 import {
@@ -742,35 +743,30 @@ export function UnifiedSessionScreen({
     }
   }, [queryClient, sessionId]);
 
+  const refreshRealtimeKeys = useCallback((queryKeys: readonly QueryKey[], options?: { refetchMessages?: boolean }) => {
+    refreshQueryKeys(queryClient, queryKeys, {
+      refetchEvenInactive: options?.refetchMessages ? getPersistedMessageRefreshQueryKeys(sessionId) : [],
+    });
+  }, [queryClient, sessionId]);
+
   const refreshStage2RealtimeState = useCallback((options?: { refetchMessages?: boolean }) => {
-    for (const queryKey of getStage2RealtimeInvalidationQueryKeys(sessionId)) {
-      queryClient.invalidateQueries({ queryKey });
-    }
-    if (options?.refetchMessages) {
-      refetchPersistedMessages();
-    }
-  }, [queryClient, refetchPersistedMessages, sessionId]);
+    refreshRealtimeKeys(getStage2RealtimeInvalidationQueryKeys(sessionId), options);
+  }, [refreshRealtimeKeys, sessionId]);
 
   const refreshStage3RealtimeState = useCallback((options?: { refetchMessages?: boolean }) => {
-    for (const queryKey of getStage3RealtimeInvalidationQueryKeys(sessionId)) {
-      queryClient.invalidateQueries({ queryKey });
-    }
-    if (options?.refetchMessages) {
-      refetchPersistedMessages();
-    }
-  }, [queryClient, refetchPersistedMessages, sessionId]);
+    refreshRealtimeKeys(getStage3RealtimeInvalidationQueryKeys(sessionId), options);
+  }, [refreshRealtimeKeys, sessionId]);
 
   const refreshStage4RealtimeState = useCallback((options?: { refetchMessages?: boolean }) => {
     const stage4WritePending = queryClient.isMutating({ mutationKey: stage4ProposalWriteMutationKey }) > 0;
-    for (const queryKey of getStage4RealtimeInvalidationQueryKeys(sessionId, { stage4WritePending })) {
-      queryClient.invalidateQueries({ queryKey });
-    }
-    queryClient.refetchQueries({ queryKey: stageKeys.strategies(sessionId) });
-    queryClient.refetchQueries({ queryKey: stageKeys.agreements(sessionId) });
-    if (options?.refetchMessages) {
-      refetchPersistedMessages();
-    }
-  }, [queryClient, refetchPersistedMessages, sessionId]);
+    refreshQueryKeys(queryClient, getStage4RealtimeInvalidationQueryKeys(sessionId, { stage4WritePending }), {
+      refetchEvenInactive: [
+        stageKeys.strategies(sessionId),
+        stageKeys.agreements(sessionId),
+        ...(options?.refetchMessages ? getPersistedMessageRefreshQueryKeys(sessionId) : []),
+      ],
+    });
+  }, [queryClient, sessionId]);
 
   const updatePartnerLastActiveAt = useCallback((activeAt: unknown, viewedAt?: unknown) => {
     const activeAtString = typeof activeAt === 'string'
@@ -992,8 +988,10 @@ export function UnifiedSessionScreen({
           });
         }
         if (data.currentStage === 3 || data.previousStage === 2) {
-          refreshStage2RealtimeState({ refetchMessages: true });
-          refreshStage3RealtimeState({ refetchMessages: true });
+          refreshRealtimeKeys(
+            [...getStage2RealtimeInvalidationQueryKeys(sessionId), ...getStage3RealtimeInvalidationQueryKeys(sessionId)],
+            { refetchMessages: true }
+          );
         } else if (data.currentStage === 4 || data.previousStage === 3) {
           refreshStage3RealtimeState({ refetchMessages: true });
         } else {
@@ -2325,10 +2323,7 @@ export function UnifiedSessionScreen({
         // Invalidate session state — the primary source of truth for the UI.
         // React Query's focusManager also triggers stale refetches, but this
         // ensures immediate refresh even within the 30s staleTime window.
-        queryClient.invalidateQueries({ queryKey: sessionKeys.state(sessionId) });
-        for (const queryKey of getPersistedMessageRefreshQueryKeys(sessionId)) {
-          queryClient.invalidateQueries({ queryKey });
-        }
+        refreshQueryKeys(queryClient, getPersistedMessageRefreshQueryKeys(sessionId));
       }
     });
     return () => subscription.remove();
@@ -4894,9 +4889,11 @@ export function UnifiedSessionScreen({
 // Styles
 // ============================================================================
 
+const sheets: StyleSheets = new WeakMap();
+
 const useStyles = () => {
   const { palette } = useAppAppearance();
-  return createStyles((t) => ({
+  return createPaletteStyles(sheets, palette, (t) => ({
     container: {
       flex: 1,
       backgroundColor: palette.bg,

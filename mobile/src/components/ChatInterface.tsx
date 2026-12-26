@@ -1,4 +1,4 @@
-import { useRef, useEffect, useCallback, useMemo, useState } from 'react';
+import { memo, useRef, useEffect, useCallback, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -37,7 +37,7 @@ import type {
   ChatMessage,
   ChatValidationCardItem,
 } from '../lib/chat/render/types';
-import { createStyles } from '../theme/styled';
+import { createPaletteStyles, type StyleSheets } from '../theme/styled';
 import { designFonts, useAppAppearance } from '../theme';
 import { useSpeech, useAutoSpeech } from '../hooks/useSpeech';
 import { hasLinkedKeyboardController, KeyboardStickyComposer } from '../utils/keyboardController';
@@ -648,6 +648,33 @@ export function ChatInterface({
     }
   }, [animatingItemId, onTypewriterStateChange, scrollToBottomIfAnchored]);
 
+  // One object for the life of the list, so a row re-renders only when what it shows changes. Its members read the
+  // latest handlers when they are called.
+  const latestRowActionsRef = useRef<MessageRowActions>(null as unknown as MessageRowActions);
+  latestRowActionsRef.current = {
+    onAnimationStart: setAnimatingItemId,
+    onAnimationProgress: () => scrollToBottomIfAnchored(false),
+    onAnimationComplete: (messageId) => {
+      markItemAnimationSeen(messageId);
+      setAnimatingItemId(null);
+      onTypewriterComplete?.();
+    },
+    onSpeakerPress: handleSpeakerPress,
+    onOpenActivity: (message) =>
+      onContextSharedPress?.(
+        message.timestamp,
+        message.sharedContentDirection === 'sent',
+        message.role === MessageRole.EMPATHY_STATEMENT ? 'empathy-shared' : 'context-shared',
+      ),
+  };
+  const messageRowActions = useMemo<MessageRowActions>(() => ({
+    onAnimationStart: (identity) => latestRowActionsRef.current.onAnimationStart(identity),
+    onAnimationProgress: () => latestRowActionsRef.current.onAnimationProgress(),
+    onAnimationComplete: (messageId) => latestRowActionsRef.current.onAnimationComplete(messageId),
+    onSpeakerPress: (text, id) => latestRowActionsRef.current.onSpeakerPress(text, id),
+    onOpenActivity: (message) => latestRowActionsRef.current.onOpenActivity(message),
+  }), []);
+
   const renderItem: ListRenderItem<ChatListItem> = useCallback(({ item, index }) => {
     const nextItem = listItems[index + 1];
     const shouldPadBeforeChapter =
@@ -671,12 +698,10 @@ export function ChatInterface({
 
     // 2. Render Indicators
     if (isIndicator(item)) {
-      const itemIndex = listItems.findIndex((listItem) => listItem.id === item.id);
       const animationIdentity = getAnimationIdentity(item.id);
       const shouldAnimateStageChapter =
         item.indicatorType === 'stage-chapter' &&
-        itemIndex >= 0 &&
-        !isAtOrBeforeSeenBoundary(item, itemIndex) &&
+        !isAtOrBeforeSeenBoundary(item, index) &&
         !animatedItemIdsRef.current.has(item.id) &&
         !animatedItemIdsRef.current.has(animationIdentity) &&
         !seenAnimatedItemIdsRef.current.has(item.id) &&
@@ -717,8 +742,7 @@ export function ChatInterface({
 
     // 4. Render Custom Cards
     if (isCustomCard(item)) {
-      const itemIndex = listItems.findIndex((listItem) => listItem.id === item.id);
-      const shouldAnimate = itemIndex >= 0 ? shouldAnimateItem(item, itemIndex) : false;
+      const shouldAnimate = shouldAnimateItem(item, index);
       const animationIdentity = getAnimationIdentity(item.id);
       const isNextAnimatable = animationIdentity === nextAnimatableMessageId;
 
@@ -741,56 +765,30 @@ export function ChatInterface({
     const message = item as ChatMessage;
     const animationIdentity = getAnimationIdentity(message.id);
     
-    const itemIndex = listItems.findIndex((listItem) => listItem.id === message.id);
     const isCurrentlyAnimating = animationIdentity === animatingItemId;
-    const isAIMessage = message.role !== MessageRole.USER;
 
-    const shouldAnimateTypewriter = itemIndex >= 0 ? shouldAnimateItem(message, itemIndex) : false;
+    const shouldAnimateTypewriter = shouldAnimateItem(message, index);
 
     // Track animation for the next message in queue (oldest unanimatied)
     const isNextAnimatable = animationIdentity === nextAnimatableMessageId;
 
-    const bubbleMessage: ChatBubbleMessage = {
-      id: message.id,
-      role: message.role,
-      content: message.content,
-      timestamp: message.timestamp,
-      senderId: message.senderId,
-      status: message.status,
-      skipTypewriter: !shouldAnimateTypewriter,
-      sharedContentDeliveryStatus: message.sharedContentDeliveryStatus,
-      sharedContentDirection: message.sharedContentDirection,
-    };
-
     return withChapterLeadIn(
       <>
-        <ChatBubble
-          message={bubbleMessage}
+        <MessageRow
+          message={message}
           animationIdentity={animationIdentity}
-          onAnimationStart={isNextAnimatable ? () => setAnimatingItemId(animationIdentity) : undefined}
-          onAnimationProgress={() => scrollToBottomIfAnchored(false)}
-          onAnimationComplete={(isNextAnimatable || isCurrentlyAnimating) ? () => {
-            markItemAnimationSeen(message.id);
-            setAnimatingItemId(null);
-            onTypewriterComplete?.();
-          } : undefined}
+          skipTypewriter={!shouldAnimateTypewriter}
+          isNextAnimatable={isNextAnimatable}
+          isCurrentlyAnimating={isCurrentlyAnimating}
           isSpeaking={isSpeaking && currentId === message.id}
-          onSpeakerPress={isAIMessage ? () => handleSpeakerPress(message.content, message.id) : undefined}
           partnerName={partnerName}
-          onPress={
-            (message.role === MessageRole.SHARED_CONTEXT || message.role === MessageRole.EMPATHY_STATEMENT) && onContextSharedPress
-              ? () => onContextSharedPress(
-                  message.timestamp,
-                  message.sharedContentDirection === 'sent',
-                  message.role === MessageRole.EMPATHY_STATEMENT ? 'empathy-shared' : 'context-shared',
-                )
-              : undefined
-          }
+          opensActivity={!!onContextSharedPress}
+          actions={messageRowActions}
         />
         {renderMessageExtra?.(message)}
       </>
     );
-  }, [listItems, shouldAnimateItem, nextAnimatableMessageId, animatingItemId, onTypewriterComplete, isSpeaking, currentId, handleSpeakerPress, customEmptyState, styles, partnerName, renderMessageExtra, onContextSharedPress, onValidateAccurate, onValidateNotQuite, markItemAnimationSeen, scrollToBottomIfAnchored]);
+  }, [listItems, shouldAnimateItem, nextAnimatableMessageId, animatingItemId, onTypewriterComplete, isSpeaking, currentId, customEmptyState, styles, partnerName, renderMessageExtra, onContextSharedPress, onValidateAccurate, onValidateNotQuite, markItemAnimationSeen, messageRowActions]);
 
   const keyExtractor = useCallback((item: ChatListItem) => getAnimationIdentity(item.id), []);
 
@@ -1109,12 +1107,92 @@ export function ChatInterface({
 }
 
 // ============================================================================
+// Message row
+// ============================================================================
+
+interface MessageRowActions {
+  onAnimationStart: (animationIdentity: string) => void;
+  onAnimationProgress: () => void;
+  onAnimationComplete: (messageId: string) => void;
+  onSpeakerPress: (text: string, id: string) => void;
+  onOpenActivity: (message: ChatMessage) => void;
+}
+
+interface MessageRowProps {
+  message: ChatMessage;
+  animationIdentity: string;
+  skipTypewriter: boolean;
+  isNextAnimatable: boolean;
+  isCurrentlyAnimating: boolean;
+  isSpeaking: boolean;
+  partnerName: string | undefined;
+  opensActivity: boolean;
+  actions: MessageRowActions;
+}
+
+/** Same fields, same values: the screen rebuilds every message object on each streamed chunk. */
+function shallowEqual(a: object, b: object): boolean {
+  const keys = Object.keys(a) as (keyof typeof a)[];
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.is(a[key], b[key]));
+}
+
+function sameMessageRow({ message: a, ...previous }: MessageRowProps, { message: b, ...next }: MessageRowProps): boolean {
+  return shallowEqual(previous, next) && (a === b || shallowEqual(a, b));
+}
+
+/** One chat bubble. While a reply streams, only the row whose text grew renders again. */
+const MessageRow = memo(function MessageRow({
+  message,
+  animationIdentity,
+  skipTypewriter,
+  isNextAnimatable,
+  isCurrentlyAnimating,
+  isSpeaking,
+  partnerName,
+  opensActivity,
+  actions,
+}: MessageRowProps) {
+  const bubbleMessage: ChatBubbleMessage = {
+    id: message.id,
+    role: message.role,
+    content: message.content,
+    timestamp: message.timestamp,
+    senderId: message.senderId,
+    status: message.status,
+    skipTypewriter,
+    sharedContentDeliveryStatus: message.sharedContentDeliveryStatus,
+    sharedContentDirection: message.sharedContentDirection,
+  };
+  const isSharedContent = message.role === MessageRole.SHARED_CONTEXT || message.role === MessageRole.EMPATHY_STATEMENT;
+
+  return (
+    <ChatBubble
+      message={bubbleMessage}
+      animationIdentity={animationIdentity}
+      onAnimationStart={isNextAnimatable ? () => actions.onAnimationStart(animationIdentity) : undefined}
+      onAnimationProgress={actions.onAnimationProgress}
+      onAnimationComplete={
+        isNextAnimatable || isCurrentlyAnimating ? () => actions.onAnimationComplete(message.id) : undefined
+      }
+      isSpeaking={isSpeaking}
+      onSpeakerPress={
+        message.role !== MessageRole.USER ? () => actions.onSpeakerPress(message.content, message.id) : undefined
+      }
+      partnerName={partnerName}
+      onPress={isSharedContent && opensActivity ? () => actions.onOpenActivity(message) : undefined}
+    />
+  );
+}, sameMessageRow);
+
+// ============================================================================
 // Styles
 // ============================================================================
 
+const sheets: StyleSheets = new WeakMap();
+
 const useStyles = () => {
   const { palette } = useAppAppearance();
-  return createStyles((t) => ({
+  return createPaletteStyles(sheets, palette, (t) => ({
     container: {
       flex: 1,
       backgroundColor: palette.bg,

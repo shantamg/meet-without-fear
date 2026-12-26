@@ -70,7 +70,6 @@ describe('useStreamingMessage', () => {
   it('soft-recovers a slow stream by refetching persisted messages without closing the connection', async () => {
     const queryClient = createQueryClient();
     const invalidateSpy = jest.spyOn(queryClient, 'invalidateQueries');
-    const refetchSpy = jest.spyOn(queryClient, 'refetchQueries');
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 
     const { result, unmount } = await renderHook(() => useStreamingMessage(), {
@@ -97,9 +96,9 @@ describe('useStreamingMessage', () => {
     expect(result.current.errorMessage).toBeNull();
     expect(result.current.failedMessageContent).toBeNull();
 
-    expect(refetchSpy).toHaveBeenCalledWith({ queryKey: messageKeys.list('session-123') });
-    expect(refetchSpy).toHaveBeenCalledWith({ queryKey: messageKeys.infinite('session-123') });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: sessionKeys.state('session-123') });
+    for (const queryKey of [messageKeys.list('session-123'), messageKeys.infinite('session-123'), sessionKeys.state('session-123')]) {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey, refetchType: 'all' });
+    }
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: stageKeys.empathyStatus('session-123') });
     expect(warnSpy).toHaveBeenCalledWith('[useStreamingMessage] 15s soft recovery - refetching persisted messages while stream remains open');
 

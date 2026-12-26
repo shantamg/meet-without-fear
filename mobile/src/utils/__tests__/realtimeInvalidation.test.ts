@@ -1,9 +1,11 @@
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { messageKeys, notificationKeys, sessionKeys, stageKeys } from '../../hooks/queryKeys';
 import {
   getPersistedMessageRefreshQueryKeys,
   getStage2RealtimeInvalidationQueryKeys,
   getStage3RealtimeInvalidationQueryKeys,
   getStage4RealtimeInvalidationQueryKeys,
+  refreshQueryKeys,
 } from '../realtimeInvalidation';
 
 describe('realtime invalidation key sets', () => {
@@ -66,5 +68,34 @@ describe('realtime invalidation key sets', () => {
     expect(keys).not.toContainEqual(stageKeys.stage4(sessionId));
     expect(keys).toContainEqual(stageKeys.agreements(sessionId));
     expect(keys).toContainEqual(stageKeys.progress(sessionId));
+  });
+});
+
+describe('refreshQueryKeys', () => {
+  it('sends one request per key: those on screen, and the named ones even off screen', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const fetches: Record<string, number> = {};
+    const unsubscribe: (() => void)[] = [];
+    for (const name of ['shown', 'shownAndNamed', 'hidden', 'hiddenAndNamed']) {
+      const observer = new QueryObserver(queryClient, {
+        queryKey: [name],
+        queryFn: () => (fetches[name] = (fetches[name] ?? 0) + 1),
+      });
+      const stop = observer.subscribe(() => undefined);
+      await observer.refetch();
+      if (name.startsWith('shown')) unsubscribe.push(stop);
+      else stop();
+      fetches[name] = 0;
+    }
+
+    refreshQueryKeys(queryClient, [['shown'], ['shownAndNamed'], ['hidden'], ['shown']], {
+      refetchEvenInactive: [['shownAndNamed'], ['hiddenAndNamed']],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(fetches).toEqual({ shown: 1, shownAndNamed: 1, hidden: 0, hiddenAndNamed: 1 });
+    expect(queryClient.getQueryState(['hidden'])?.isInvalidated).toBe(true);
+    unsubscribe.forEach((stop) => stop());
+    queryClient.clear();
   });
 });

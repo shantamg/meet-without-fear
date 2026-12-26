@@ -550,7 +550,7 @@ describe('useStreamingMessage unmount cleanup (defect fix)', () => {
     expect(mockEventSourceInstances).toHaveLength(0);
 
     // And nothing it might have scheduled can fire later.
-    const refetchSpy = jest.spyOn(queryClient, 'refetchQueries');
+    const refetchSpy = jest.spyOn(queryClient, 'invalidateQueries');
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     await act(() => {
             jest.advanceTimersByTime(120_000);

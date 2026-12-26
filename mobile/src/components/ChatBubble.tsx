@@ -9,7 +9,7 @@ import {
   getSharedFrameLabel,
   isSharedFrameKind,
 } from '../lib/chat/render/bubble';
-import { createStyles } from '../theme/styled';
+import { createPaletteStyles, type StyleSheets } from '../theme/styled';
 import { designFonts, useAppAppearance } from '../theme';
 import { TypewriterText } from './TypewriterText';
 import { SpeakerButton } from './SpeakerButton';
@@ -414,9 +414,11 @@ export function ChatBubble({
   );
 }
 
+const sheets: StyleSheets = new WeakMap();
+
 const useStyles = () => {
   const { palette } = useAppAppearance();
-  return createStyles((t) => ({
+  return createPaletteStyles(sheets, palette, (t) => ({
     container: {
       alignSelf: 'stretch',
       marginVertical: 6,

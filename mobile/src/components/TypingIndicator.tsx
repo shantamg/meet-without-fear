@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { View, Animated } from 'react-native';
-import { createStyles } from '../theme/styled';
+import { createPaletteStyles, type StyleSheets } from '../theme/styled';
 import { useAppAppearance } from '../theme';
 
 // ============================================================================
@@ -74,9 +74,11 @@ export function TypingIndicator() {
 
 // ============================================================================
 // Styles
+const sheets: StyleSheets = new WeakMap();
+
 const useStyles = () => {
   const { palette } = useAppAppearance();
-  return createStyles((t) => ({
+  return createPaletteStyles(sheets, palette, (t) => ({
     container: {
       flexDirection: 'row',
       padding: t.spacing.md,

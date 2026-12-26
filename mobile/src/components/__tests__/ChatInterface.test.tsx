@@ -29,6 +29,9 @@ import { bridgeAnimatedId } from '../../utils/animationBridge';
  */
 const mockSpeakerButtonMounts: string[] = [];
 
+/** One entry per SpeakerButton render, which is one per assistant-bubble render. */
+let mockSpeakerButtonRenders = 0;
+
 // RNTL 14 renders host elements only, so UNSAFE_getByType can no longer reach a composite component's props. The
 // slider keeps rendering for real; the wrapper records the props ChatInterface passes it.
 jest.mock('../EmotionSlider', () => {
@@ -74,6 +77,7 @@ jest.mock('../SpeakerButton', () => {
   const React = require('react');
   return {
     SpeakerButton: ({ testID }: { testID?: string }) => {
+      mockSpeakerButtonRenders += 1;
       React.useEffect(() => {
         mockSpeakerButtonMounts.push(testID ?? 'speaker');
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -718,6 +722,29 @@ describe('ChatInterface', () => {
       await waitFor(() => {
         expect(mockTypewriterMounts).toEqual(['A genuinely new reply']);
       });
+    });
+  });
+
+  describe('Streaming', () => {
+    it('renders only the bubble whose text grew when a chunk arrives', async () => {
+      const at = (second: number) => new Date(Date.UTC(2026, 5, 1, 10, 0, second)).toISOString();
+      const transcript = (reply: string) => [
+        ...Array.from({ length: 5 }, (_, i) =>
+          createMockMessage({ id: `settled-${i}`, role: MessageRole.AI, content: `Settled ${i}`, timestamp: at(i) }),
+        ),
+        createMockMessage({ id: 'streaming-reply', role: MessageRole.AI, content: reply, timestamp: at(9) }),
+      ];
+      // The screen passes new handlers and new message objects on every chunk.
+      const chat = (reply: string) => (
+        <ChatInterface sessionId="s" messages={transcript(reply)} onSendMessage={() => undefined} onTypewriterComplete={() => undefined} />
+      );
+      const { rerender } = await render(chat('Hel'));
+      mockSpeakerButtonRenders = 0;
+
+      await rerender(chat('Hello'));
+
+      expect(screen.getByText('Hello')).toBeTruthy();
+      expect(mockSpeakerButtonRenders).toBe(1);
     });
   });
 

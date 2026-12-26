@@ -7,7 +7,7 @@
 
 import { useEffect, useRef } from 'react';
 import { View, Text, TouchableOpacity, Animated, Easing } from 'react-native';
-import { createStyles } from '../theme/styled';
+import { createPaletteStyles, type StyleSheets } from '../theme/styled';
 import { designFonts, useAppAppearance } from '../theme';
 
 // ============================================================================
@@ -336,9 +336,11 @@ export function ChatIndicator({
 // Styles
 // ============================================================================
 
+const sheets: StyleSheets = new WeakMap();
+
 const useStyles = () => {
   const { palette } = useAppAppearance();
-  return createStyles((t) => ({
+  return createPaletteStyles(sheets, palette, (t) => ({
     container: {
       paddingVertical: t.spacing.md,
       paddingHorizontal: t.spacing.lg,
