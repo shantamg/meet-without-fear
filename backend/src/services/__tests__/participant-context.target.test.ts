@@ -254,6 +254,10 @@ describeTarget('participant resolution and the single context entry point (targe
     const [carol] = await sql<{ id: string }>(
       `INSERT INTO "user" (email, first_name) VALUES ('carol@e2e.test', 'Carol') RETURNING id`,
     );
+    // Not seated yet, Carol gets no partner by naming Ada's seat, one session at a time or batched.
+    expect(await actingAs(carol.id, () => resolver.getPartnerParticipant(ids.ada))).toBeNull();
+    const outsider = await actingAs(carol.id, () => resolver.getPartnerParticipants([ids.session], ids.adaUser));
+    expect(outsider).toEqual(new Map([[ids.session, null]]));
     // Two humans per session is today's cap (work-k5fk.10.38); the resolver must stay N-safe for when it lifts, so
     // Carol is seated with the cap's trigger off in this run's own database.
     await sql(`ALTER TABLE participant DISABLE TRIGGER t_human_limit`);
