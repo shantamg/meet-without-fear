@@ -92,19 +92,11 @@ export async function buildEmpathyExchangeStatus(
     parties.find(p => p.userId !== me.userId) ??
     (parties.length === 1 ? await departedCounterpart({ sessionId, userId }) : null);
 
-  const [myAttempt, partnerAttempt, statuses, partnerStage1Count, contextResult, deliveryStatusResult] =
-    await Promise.all([
-      partner ? currentAttempt(sessionId, userId, partner.userId) : Promise.resolve(null),
-      partner ? revealedAttemptAbout(sessionId, userId, partner.userId) : Promise.resolve(null),
-      directionStatuses(sessionId),
-      partner
-        ? prisma.participantMilestone.count({
-            where: { sessionId, userId: partner.userId, milestoneKey: 'feel_heard' },
-          })
-        : 0,
-      getSharedContextForGuesser(sessionId, userId, parties),
-      getSharedContentDeliveryStatus(sessionId, userId, parties),
-    ]);
+  const [myAttempt, partnerAttempt, statuses] = await Promise.all([
+    partner ? currentAttempt(sessionId, userId, partner.userId) : Promise.resolve(null),
+    partner ? revealedAttemptAbout(sessionId, userId, partner.userId) : Promise.resolve(null),
+    directionStatuses(sessionId),
+  ]);
   const partnerDirection = partner ? directionOf(statuses, partner.userId, userId) : undefined;
 
   // The partner's review of MY attempt — visible to me only once sent;
@@ -133,13 +125,18 @@ export async function buildEmpathyExchangeStatus(
 
   const readyForStage3 = myAttempt?.status === 'VALIDATED' && partnerAttempt?.status === 'VALIDATED';
 
-  const partnerStage1Completed = partnerStage1Count > 0;
+  const partnerStage1Completed = partner
+    ? (await prisma.participantMilestone.count({
+        where: { sessionId, userId: partner.userId, milestoneKey: 'feel_heard' },
+      })) > 0
+    : false;
 
   const awaitingSharing = myAttempt?.status === 'AWAITING_SHARING';
   const hasNewSharedContext = myAttempt?.status === 'REFINING';
 
   let sharedContext: { content: string; sharedAt: string } | null = null;
   let messageCountSinceSharedContext = 0;
+  const contextResult = await getSharedContextForGuesser(sessionId, userId);
   if (contextResult.hasSharedContext && contextResult.content && contextResult.sharedAt) {
     sharedContext = { content: contextResult.content, sharedAt: contextResult.sharedAt };
     if (me.mainConversationId) {
@@ -155,6 +152,7 @@ export async function buildEmpathyExchangeStatus(
     }
   }
 
+  const deliveryStatusResult = await getSharedContentDeliveryStatus(sessionId, userId);
   const sharedContentDeliveryStatus = deliveryStatusResult.hasSharedContent
     ? deliveryStatusResult.deliveryStatus
     : null;

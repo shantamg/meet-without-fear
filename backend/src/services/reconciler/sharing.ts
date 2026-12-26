@@ -1015,9 +1015,8 @@ export async function deliverAcceptedShare(opts: {
 export async function getSharedContextForGuesser(
   sessionId: string,
   guesserId: string,
-  loaded?: SessionParty[],
 ): Promise<{ hasSharedContext: boolean; content: string | null; sharedAt: string | null }> {
-  const parties = loaded ?? (await sessionParties(sessionId));
+  const parties = await sessionParties(sessionId);
   const me = partyOf(parties, { userId: guesserId });
   if (!me?.mainConversationId) return { hasSharedContext: false, content: null, sharedAt: null };
   const contextMessage = await prisma.message.findFirst({
@@ -1040,14 +1039,13 @@ export async function getSharedContextForGuesser(
 export async function getSharedContentDeliveryStatus(
   sessionId: string,
   subjectId: string,
-  loaded?: SessionParty[],
 ): Promise<{
   hasSharedContent: boolean;
   deliveryStatus: 'pending' | 'delivered' | 'seen' | null;
   sharedAt: string | null;
   sharedContent: string | null;
 }> {
-  const parties = loaded ?? (await sessionParties(sessionId));
+  const parties = await sessionParties(sessionId);
   const me = partyOf(parties, { userId: subjectId });
   if (!me) return { hasSharedContent: false, deliveryStatus: null, sharedAt: null, sharedContent: null };
   const offer = await withOneAttemptMeta(
