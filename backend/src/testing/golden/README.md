@@ -11,8 +11,8 @@ database**. Only one suite went through Express, and it mocked Prisma too.
 
 ```bash
 # 1. local Postgres must be up (see docs/development/local-setup.md)
-# 2. build a fixture template database, once per stage
-npx tsx src/testing/golden/cli.ts build FEEL_HEARD_B
+# 2. build the fixture template databases: name one stage or several
+npx tsx src/testing/golden/cli.ts build FEEL_HEARD_B CREATED
 npx tsx src/testing/golden/cli.ts list
 
 # 3. verify against recorded baselines

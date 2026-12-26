@@ -175,7 +175,7 @@ open http://127.0.0.1:18180
 | Migration: `still at the old shape (table "Session" exists)` | the baseline only builds on an empty database | [`preamble.sql`](../../backend/scripts/target-shape/preamble.sql#L38-L40) |
 | Nothing compiles | the Prisma client was not generated | step 2 above |
 | A message is sent and immediately deleted, "Failed to send message" | `MOCK_LLM=true` without `E2E_FIXTURE_ID` | [local-setup.md](../development/local-setup.md), section 6 |
-| `db` test suites fail or test the wrong schema | the golden template databases were not built (`cd backend && npx tsx src/testing/golden/cli.ts build <STAGE>`, once per stage) | [golden README](../../backend/src/testing/golden/README.md) |
+| `db` test suites fail or test the wrong schema | the golden template databases were not built (`cd backend && npx tsx src/testing/golden/cli.ts build <STAGE>...`, with every stage it names) | [golden README](../../backend/src/testing/golden/README.md) |
 
 The local setup doc has the full list, including a no-credentials mode with seeded two-person sessions at any stage
 (`POST /api/v1/e2e/seed-session`): [local-setup.md](../development/local-setup.md).

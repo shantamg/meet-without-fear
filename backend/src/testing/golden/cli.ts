@@ -1,7 +1,7 @@
 /**
  * Golden harness CLI.
  *
- *   npx tsx src/testing/golden/cli.ts build FEEL_HEARD_B
+ *   npx tsx src/testing/golden/cli.ts build FEEL_HEARD_B [<stage> ...]
  *   npx tsx src/testing/golden/cli.ts restore FEEL_HEARD_B --keep
  *   npx tsx src/testing/golden/cli.ts list
  */
@@ -82,17 +82,18 @@ async function cmdList(): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const [cmd, arg] = process.argv.slice(2);
+  const [cmd, arg, ...more] = process.argv.slice(2);
   const keep = process.argv.includes('--keep');
   switch (cmd) {
     case 'build':
-      return cmdBuild(arg);
+      for (const stage of [arg, ...more]) await cmdBuild(stage);
+      return;
     case 'restore':
       return cmdRestore(arg, keep);
     case 'list':
       return cmdList();
     default:
-      process.stdout.write('Commands: build <stage> | restore <stage> [--keep] | list\n');
+      process.stdout.write('Commands: build <stage>... | restore <stage> [--keep] | list\n');
       process.exitCode = 1;
   }
 }
