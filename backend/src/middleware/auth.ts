@@ -410,9 +410,16 @@ async function handleClerkAuth(req: Request, res: Response, next: NextFunction, 
 // ============================================================================
 
 /**
- * Requires authentication - returns 401 if not authenticated
+ * Requires authentication - returns 401 if not authenticated.
+ *
+ * Runs once per request: several routers mounted at the root (inner-thoughts, knowledge-base, …) apply it to every
+ * path that passes through them, so a session route reaches it up to five times. Only this module sets `req.user`.
  */
 export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
+  if (req.user) {
+    next();
+    return;
+  }
   await handleClerkAuth(req, res, bindRequestIdentity(req, next), true);
 }
 

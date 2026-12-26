@@ -92,6 +92,19 @@ describe('Auth Middleware', () => {
   });
 
   describe('requireAuth', () => {
+    it('passes a request it has already authenticated on, without checking the token again', async () => {
+      // Routers mounted at the root each apply requireAuth to the same request.
+      const req = createMockRequest({ headers: { authorization: 'Bearer token' }, user: mockUser });
+      const { res, statusMock } = createMockResponse();
+      const next = jest.fn();
+
+      await requireAuth(req as Request, res as Response, next);
+
+      expect(next).toHaveBeenCalledWith();
+      expect(statusMock).not.toHaveBeenCalled();
+      expect(mockVerifyToken).not.toHaveBeenCalled();
+    });
+
     it('returns 500 when CLERK_SECRET_KEY is not configured', async () => {
       delete process.env.CLERK_SECRET_KEY;
 
