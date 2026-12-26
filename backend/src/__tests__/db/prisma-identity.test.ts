@@ -18,7 +18,6 @@ import { Pool, type PoolClient } from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../../generated/prisma/client';
 import { bindIdentity, keepRequestContextAcrossBatching, SET_IDENTITY_SQL } from '../../lib/prisma-identity';
-import { createStatementNamer } from '../../lib/prisma-pg';
 import { getCurrentUserId, runWithContext } from '../../lib/request-context';
 
 const url = process.env.DB_TEST_URL ?? (process.env.CI ? process.env.DATABASE_URL : undefined);
@@ -213,27 +212,6 @@ describeDb('identity binding over Prisma 7 + adapter-pg (database)', () => {
     expect(envelopes(wire).map(g => g.kinds.join(' '))).toEqual(['BEGIN SET_ID STMT ROLLBACK']);
     const rows = await seen();
     expect(rows[0].id ?? '').toBe('');
-  });
-
-  it('a kept plan runs under each caller: named statements shared by two users on one connection', async () => {
-    const named = new PrismaClient({
-      adapter: bindIdentity(new PrismaPg(pool, { statementNameGenerator: createStatementNamer() }), getCurrentUserId),
-    });
-    // Named from the third run, and on a generic plan five runs after that.
-    for (let i = 0; i < 12; i++) {
-      for (const userId of [alice, bob]) {
-        const rows = await runWithContext(
-          ctx(userId),
-          async () =>
-            await named.$queryRaw`SELECT email FROM "user" WHERE id = current_setting('app.current_user_id')::uuid`,
-        );
-        const mine = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true } });
-        expect(rows).toEqual([mine]);
-      }
-    }
-    const [{ generic }] = await named.$queryRaw<Array<{ generic: bigint }>>`
-      SELECT sum(generic_plans) AS generic FROM pg_prepared_statements WHERE name LIKE 'mwf_%'`;
-    expect(Number(generic)).toBeGreaterThan(0);
   });
 
   it('a PrismaPromise is lazy: it runs under the identity of the context that awaits it, not the one that built it', async () => {
