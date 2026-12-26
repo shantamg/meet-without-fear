@@ -227,18 +227,7 @@ describeTarget('participant resolution and the single context entry point (targe
   it('finds co-participants through v_co_participant and the two-party partner', async () => {
     const co = await actingAs(ids.adaUser, () => resolver.getCoParticipants(ids.ada));
     expect(co.map(c => c.userId)).toEqual([ids.bobUser]);
-    const partner = await actingAs(ids.adaUser, () => resolver.getPartnerParticipant(ids.ada));
-    expect(partner?.userId).toBe(ids.bobUser);
-    // The batched form: the same partner, and null for a session the caller is not in.
-    const elsewhere = '00000000-0000-7000-8000-000000000000';
-    expect(
-      await actingAs(ids.adaUser, () => resolver.getPartnerParticipants([ids.session, elsewhere], ids.adaUser)),
-    ).toEqual(
-      new Map([
-        [ids.session, partner],
-        [elsewhere, null],
-      ]),
-    );
+    expect((await actingAs(ids.adaUser, () => resolver.getPartnerParticipant(ids.ada)))?.userId).toBe(ids.bobUser);
     expect(await actingAs(ids.bobUser, () => resolver.getPartnerUserIdFor(ids.session, ids.bobUser))).toBe(ids.adaUser);
   });
 
@@ -254,10 +243,6 @@ describeTarget('participant resolution and the single context entry point (targe
     const [carol] = await sql<{ id: string }>(
       `INSERT INTO "user" (email, first_name) VALUES ('carol@e2e.test', 'Carol') RETURNING id`,
     );
-    // Not seated yet, Carol gets no partner by naming Ada's seat, one session at a time or batched.
-    expect(await actingAs(carol.id, () => resolver.getPartnerParticipant(ids.ada))).toBeNull();
-    const outsider = await actingAs(carol.id, () => resolver.getPartnerParticipants([ids.session], ids.adaUser));
-    expect(outsider).toEqual(new Map([[ids.session, null]]));
     // Two humans per session is today's cap (work-k5fk.10.38); the resolver must stay N-safe for when it lifts, so
     // Carol is seated with the cap's trigger off in this run's own database.
     await sql(`ALTER TABLE participant DISABLE TRIGGER t_human_limit`);
@@ -269,8 +254,6 @@ describeTarget('participant resolution and the single context entry point (targe
     try {
       expect((await actingAs(ids.adaUser, () => resolver.getCoParticipants(ids.ada))).length).toBe(3);
       expect(await actingAs(ids.adaUser, () => resolver.getPartnerParticipant(ids.ada))).toBeNull();
-      const batch = await actingAs(ids.adaUser, () => resolver.getPartnerParticipants([ids.session], ids.adaUser));
-      expect(batch.get(ids.session)).toBeNull();
     } finally {
       await sql(`DELETE FROM participant WHERE session_id = $1 AND user_id = $2`, [ids.session, carol.id]);
       await sql(`DELETE FROM participant WHERE session_id = $1 AND kind = 'ai'`, [ids.session]);

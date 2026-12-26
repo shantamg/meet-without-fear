@@ -20,7 +20,7 @@ import {
 import { successResponse, errorResponse } from '../utils/response';
 import { getPgSqlState } from '../middleware/errors';
 import { generateSessionStatusSummary, departedParticipantUsers, FORMER_PARTICIPANT_NAME } from '../utils/session';
-import { getPartnerParticipants, loadSessionParties } from '../services/participant-resolver';
+import { getPartnerParticipant, loadSessionParties } from '../services/participant-resolver';
 import { loadStageStates, progressDTO } from '../services/stage-shim';
 import { displayStatus, parseStatusFilter, pausedSessionIds } from '../services/session-status';
 import { createInvitationUrl } from '../utils/urls';
@@ -166,70 +166,53 @@ export async function listSessions(req: Request, res: Response): Promise<void> {
 
     // Each session's other human and the caller's own nickname for them
     // (user_contact; work-k5fk.2, no relationship), for the whole page.
-    const sessionIds = items.map(p => p.sessionId);
-    const sessionPartnersLoad = loadSessionPartners(sessionIds, user.id);
+    const sessionPartners = await loadSessionPartners(
+      items.map(p => p.sessionId),
+      user.id,
+    );
 
     // Partners (v_co_participant), progress (stage shim), unread
     // (v_conversation_unread) and Stage 2 directions, for the whole page.
     // Every item is the caller's one participant of its session, so these are keyed by session.
-    const partnersLoad = getPartnerParticipants(sessionIds, user.id);
-    // The page's reads are independent statements, so they run together.
-    const [
-      sessionPartners,
-      partners,
-      stageStates,
-      paused,
-      unread,
-      ownAttempts,
-      directions,
-      departed,
-      inviteeNames,
-      pendingInvitations,
-    ] = await Promise.all([
-      sessionPartnersLoad,
-      partnersLoad,
-      partnersLoad.then(found =>
-        loadStageStates([
-          ...items.map(p => ({ sessionId: p.sessionId, userId: p.userId, joinedAt: p.joinedAt })),
-          ...[...found.entries()].flatMap(([sessionId, c]) =>
-            c ? [{ sessionId, userId: c.userId, joinedAt: c.joinedAt }] : [],
-          ),
-        ]),
+    const partners = new Map(
+      await Promise.all(items.map(async p => [p.sessionId, await getPartnerParticipant(p)] as const)),
+    );
+    const stageStates = await loadStageStates([
+      ...items.map(p => ({ sessionId: p.sessionId, userId: p.userId, joinedAt: p.joinedAt })),
+      ...[...partners.entries()].flatMap(([sessionId, c]) =>
+        c ? [{ sessionId, userId: c.userId, joinedAt: c.joinedAt }] : [],
       ),
-      pausedSessionIds(sessionIds),
-      sessionIds.length
-        ? prisma.$queryRaw<Array<{ session_id: string; unread_count: bigint }>>`
+    ]);
+    const sessionIds = items.map(p => p.sessionId);
+    const paused = await pausedSessionIds(sessionIds);
+    const unread = sessionIds.length
+      ? await prisma.$queryRaw<Array<{ session_id: string; unread_count: bigint }>>`
           SELECT session_id, unread_count FROM v_conversation_unread
           WHERE user_id = ${user.id}::uuid AND session_id = ANY(${sessionIds}::uuid[])`
-        : [],
-      // Own attempts directly; the partner's direction only as a content-free
-      // status (v_empathy_direction_status, identity-bound).
-      sessionIds.length
-        ? prisma.empathyAttempt.findMany({
-            where: { sessionId: { in: sessionIds }, authorUserId: user.id, status: { not: 'SUPERSEDED' } },
-            select: { sessionId: true, status: true },
-          })
-        : [],
-      sessionIds.length
-        ? prisma.$queryRaw<Array<{ session_id: string; status: string }>>`
+      : [];
+    const unreadOf = new Map(unread.map(u => [u.session_id, Number(u.unread_count)]));
+    // Own attempts directly; the partner's direction only as a content-free
+    // status (v_empathy_direction_status, identity-bound).
+    const ownAttempts = sessionIds.length
+      ? await prisma.empathyAttempt.findMany({
+          where: { sessionId: { in: sessionIds }, authorUserId: user.id, status: { not: 'SUPERSEDED' } },
+          select: { sessionId: true, status: true },
+        })
+      : [];
+    const directions = sessionIds.length
+      ? await prisma.$queryRaw<Array<{ session_id: string; status: string }>>`
           SELECT session_id, status::text AS status
           FROM v_empathy_direction_status
           WHERE subject_user_id = ${user.id}::uuid AND session_id = ANY(${sessionIds}::uuid[])`
-        : [],
-      // Partners who left (account deletion, leaving) show no name (TS-12, R5).
-      departedParticipantUsers(sessionIds),
-      // Before the invitee joins there is no partner: the inviter's name for them is on their invitation.
-      sessionPartnersLoad.then(found =>
-        pendingInviteeNames(
-          sessionIds.filter(id => !found.get(id)),
-          user.id,
-        ),
-      ),
-      // work-k5fk.38 (G8): the follow-up invitations addressed to the caller, waiting for them — only for someone who
-      // takes session invitations (G10), and only once acceptable (session INVITED). The first page only.
-      cursor ? [] : addressedInvitationsFor(user.id),
-    ]);
-    const unreadOf = new Map(unread.map(u => [u.session_id, Number(u.unread_count)]));
+      : [];
+
+    // Partners who left (account deletion, leaving) show no name (TS-12, R5).
+    const departed = await departedParticipantUsers(items.map(p => p.sessionId));
+    // Before the invitee joins there is no partner: the inviter's name for them is on their invitation.
+    const inviteeNames = await pendingInviteeNames(
+      items.filter(p => !sessionPartners.get(p.sessionId)).map(p => p.sessionId),
+      user.id,
+    );
 
     const formattedSessions = items.map(me => {
       const session = me.session;
@@ -330,6 +313,10 @@ export async function listSessions(req: Request, res: Response): Promise<void> {
         lastSeenChatItemId,
       };
     });
+
+    // work-k5fk.38 (G8): the follow-up invitations addressed to the caller, waiting for them — only for someone who
+    // takes session invitations (G10), and only once acceptable (session INVITED). The first page only.
+    const pendingInvitations = cursor ? [] : await addressedInvitationsFor(user.id);
 
     successResponse(res, {
       items: formattedSessions,
