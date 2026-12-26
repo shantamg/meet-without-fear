@@ -22,10 +22,11 @@ const base = {
   testEnvironment: 'node',
   roots: ['<rootDir>/src'],
   testMatch: ['**/__tests__/**/*.test.ts'],
+  // tsconfig.test.json sets isolatedModules: ts-jest only strips types here. `npm run check` type-checks the tests.
   transform: {
     '^.+\\.tsx?$': ['ts-jest', {
       useESM: true,
-      tsconfig: 'tsconfig.json',
+      tsconfig: 'tsconfig.test.json',
       diagnostics: { ignoreCodes: [151001] },
     }]
   },

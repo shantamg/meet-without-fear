@@ -12,7 +12,7 @@
 
 import winston from 'winston';
 import Transport from 'winston-transport';
-import * as Sentry from '@sentry/node';
+import type * as SentryModule from '@sentry/node';
 import { getRequestContext } from './request-context';
 import { redactLogInfo } from './log-redact';
 
@@ -42,8 +42,8 @@ const contextFormat = winston.format(info => {
  * Only added when SENTRY_DSN is configured.
  */
 class SentryTransport extends Transport {
-  constructor(opts?: Transport.TransportStreamOptions) {
-    super(opts);
+  constructor(private readonly sentry: typeof SentryModule) {
+    super();
     this.level = 'error';
   }
 
@@ -54,9 +54,9 @@ class SentryTransport extends Transport {
       // If there's a stack trace, capture as an exception
       const err = new Error(message);
       err.stack = stack;
-      Sentry.captureException(err, { extra });
+      this.sentry.captureException(err, { extra });
     } else {
-      Sentry.captureMessage(message, { level: 'error', extra });
+      this.sentry.captureMessage(message, { level: 'error', extra });
     }
 
     callback();
@@ -65,9 +65,11 @@ class SentryTransport extends Transport {
 
 const transports: winston.transport[] = [new winston.transports.Console()];
 
-// Add Sentry transport when DSN is configured
+// Add Sentry transport when DSN is configured. The SDK is loaded only then: it is most of this module's load time, which
+// every script and test suite that logs would otherwise pay.
 if (process.env.SENTRY_DSN) {
-  transports.push(new SentryTransport());
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  transports.push(new SentryTransport(require('@sentry/node') as typeof SentryModule));
 }
 
 export const logger = winston.createLogger({

@@ -17,7 +17,7 @@
     "set-local-ip": "node scripts/set-local-ip.js",
     "test": "jest",
     "test:watch": "jest --watch",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit --incremental --tsBuildInfoFile ../node_modules/.cache/tsbuildinfo/mobile.json",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "deploy:ota": "./scripts/publish-ota.sh"

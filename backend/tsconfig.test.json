@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "isolatedModules": true,
+    "incremental": true,
+    "tsBuildInfoFile": "../node_modules/.cache/tsbuildinfo/backend.json"
+  },
+  "exclude": [
+    "node_modules",
+    "dist",
+    "src/scripts/mwf-moment-real.ts"
+  ]
+}

@@ -8,8 +8,9 @@ module.exports = {
   watchman: false,
   roots: ['<rootDir>'],
   testMatch: ['**/__tests__/**/*.test.ts'],
+  // tsconfig.test.json sets isolatedModules: ts-jest only strips types here. `npm run check` type-checks the tests.
   transform: {
-    '^.+\\.tsx?$': 'ts-jest',
+    '^.+\\.tsx?$': ['ts-jest', { tsconfig: 'tsconfig.test.json' }],
   },
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
 };
