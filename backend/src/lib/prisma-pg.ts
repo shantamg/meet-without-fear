@@ -116,6 +116,39 @@ export function databaseUrlFromEnv(role: DatabaseRole = 'app'): string {
   return databaseUrl;
 }
 
+/** Each connection keeps every named statement it has run, plan included (about 40 KB each), so their number is limited. */
+const MAX_NAMED_STATEMENTS = 100;
+const USES_BEFORE_NAMING = 3;
+const MAX_COUNTED_STATEMENTS = 1000;
+/** pg sends a statement with an empty name unprepared. */
+const UNNAMED = '';
+const PLANNED_STATEMENT = /^\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH)\b/i;
+
+/**
+ * Names for the statements that repeat, so that Postgres keeps their plan (a prepared statement) instead of planning
+ * them on every run: with row-level security and the views, planning costs more than running. SQL text that varies (an
+ * IN list of every length) stays unnamed until it has repeated, and is no longer named once the limit is reached.
+ * A plan holds no caller: policies read app.current_user_id() each time it runs.
+ */
+export function createStatementNamer(): (query: { sql: string }) => string {
+  const names = new Map<string, string>();
+  const uses = new Map<string, number>();
+  return ({ sql }) => {
+    const known = names.get(sql);
+    if (known || names.size >= MAX_NAMED_STATEMENTS || !PLANNED_STATEMENT.test(sql)) return known ?? UNNAMED;
+    const count = (uses.get(sql) ?? 0) + 1;
+    if (count < USES_BEFORE_NAMING) {
+      if (uses.size >= MAX_COUNTED_STATEMENTS) uses.clear();
+      uses.set(sql, count);
+      return UNNAMED;
+    }
+    uses.delete(sql);
+    const name = `mwf_${names.size + 1}`;
+    names.set(sql, name);
+    return name;
+  };
+}
+
 /** What PrismaClient needs from an adapter factory (PrismaPg, structurally). */
 export type PgAdapterFactory = Pick<PrismaPg, 'provider' | 'adapterName' | 'connect' | 'connectToShadowDb'>;
 
@@ -128,7 +161,11 @@ function buildAdapter(databaseUrl: string): PrismaPg {
   // engine's pool in Prisma 6, so scripts that disconnect and exit keep
   // exiting promptly. A later query reconnects with a fresh pool built from
   // the same config (PrismaPg keeps it), again as in 6.
-  return new PrismaPg(new Pool(pool), { schema, disposeExternalPool: true });
+  return new PrismaPg(new Pool(pool), {
+    schema,
+    disposeExternalPool: true,
+    statementNameGenerator: createStatementNamer(),
+  });
 }
 
 /**

@@ -1,4 +1,4 @@
-import { pgSettingsFromUrl, createPrismaPgAdapter, databaseUrlFromEnv } from '../prisma-pg';
+import { pgSettingsFromUrl, createPrismaPgAdapter, createStatementNamer, databaseUrlFromEnv } from '../prisma-pg';
 
 describe('pgSettingsFromUrl', () => {
   it('maps connection_limit to pool max and strips it (production URL shape)', () => {
@@ -70,5 +70,31 @@ describe('databaseUrlFromEnv', () => {
     delete process.env.WORKER_DATABASE_URL;
     expect(() => databaseUrlFromEnv('ai')).toThrow(/AI_DATABASE_URL is not set/);
     expect(() => databaseUrlFromEnv('worker')).toThrow(/WORKER_DATABASE_URL is not set/);
+  });
+});
+
+describe('createStatementNamer', () => {
+  const run = (name: ReturnType<typeof createStatementNamer>, sql: string, times: number) =>
+    Array.from({ length: times }, () => name({ sql })).at(-1);
+
+  it('names a statement once it repeats, always by the same name, and never two by one name', () => {
+    const name = createStatementNamer();
+    expect(run(name, 'SELECT 1', 2)).toBe('');
+    const one = run(name, 'SELECT 1', 1);
+    expect(one).not.toBe('');
+    expect(run(name, 'SELECT 1', 5)).toBe(one);
+    expect(run(name, 'SELECT 2', 3)).not.toBe(one);
+  });
+
+  it('leaves transaction control unnamed', () => {
+    expect(run(createStatementNamer(), 'ROLLBACK', 5)).toBe('');
+  });
+
+  it('stops naming at its limit and keeps the names it gave', () => {
+    const name = createStatementNamer();
+    const first = run(name, 'SELECT 0', 3);
+    for (let i = 1; i < 500; i++) run(name, `SELECT ${i}`, 3);
+    expect(run(name, 'SELECT new', 10)).toBe('');
+    expect(run(name, 'SELECT 0', 1)).toBe(first);
   });
 });
