@@ -14,6 +14,7 @@ from bot_harness.activity_journal import render_recent
 from bot_harness.agent_runtime import cleanup, setup_agent
 from bot_harness.config import BotConfig
 from bot_harness.dispatcher import build_prompt, dispatch_labels, scheduled
+from bot_harness.dispatcher import main as dispatcher_main
 from bot_harness.json_store import append_jsonl, read_json, write_json
 from bot_harness.queue import process_one, select_next, slack_cancelled
 from bot_harness.registry import LabelRegistry
@@ -226,6 +227,54 @@ class HarnessTests(unittest.TestCase):
                 self.assertFalse((Path(env["BOT_STATE_DIR"]) / "claims" / "claimed-ws-dispatch-42.txt").exists())
                 log_text = (Path(env["BOT_LOG_DIR"]) / "workspace-dispatcher.log").read_text(encoding="utf-8")
                 self.assertIn("Completed #42 (workspace=bug-fix)", log_text)
+
+    def test_dispatcher_samples_github_usage_only_when_it_calls_github(self):
+        for labels, expected_samples in ([], 0), (["bot:bug-fix"], 2):
+            with self.subTest(labels=labels), tempfile.TemporaryDirectory() as td:
+                tmp = Path(td)
+                env = self.env(tmp)
+                write_json(
+                    Path(env["BOT_STATE_DIR"]) / "github-state.json",
+                    {
+                        "fetched_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "issues": {"42": {"number": 42, "title": "Fix it", "labels": labels, "updatedAt": "", "assignees": []}},
+                        "prs": {},
+                    },
+                )
+                write_executable(Path(env["BOT_SCRIPTS_DIR"]) / "check-duplicates.sh", "#!/bin/bash\nexit 1\n")
+                calls: list[list[str]] = []
+                usage = iter([{"used": 10, "reset": 5}, {"used": 17, "reset": 5}])
+
+                def fake_run_json(cmd):
+                    calls.append(cmd)
+                    return {"resources": {"graphql": next(usage), "core": {}}}
+
+                with patch.dict(os.environ, env, clear=False), patch("bot_harness.dispatcher.run_json", fake_run_json):
+                    self.assertEqual(dispatcher_main([]), 0)
+                self.assertEqual(calls.count(["gh", "api", "rate_limit"]), expected_samples)
+                rows = [
+                    json.loads(line)
+                    for path in (Path(env["BOT_STATE_DIR"]) / "api-budget").glob("script-costs-*.jsonl")
+                    for line in path.read_text(encoding="utf-8").splitlines()
+                ]
+                self.assertEqual([row["graphql_cost"] for row in rows], [7 if expected_samples else 0])
+
+    def test_process_queue_wrapper_starts_python_only_for_queued_work(self):
+        wrapper = Path(__file__).parents[1] / "process-queue.sh"
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            fake_bin = tmp / "bin"
+            fake_bin.mkdir()
+            started = tmp / "python-started"
+            write_executable(fake_bin / "python3", f"#!/bin/bash\necho \"$@\" > {started}\n")
+            queue_dir = tmp / "queue"
+            queue_dir.mkdir()
+            env = {**os.environ, **self.env(tmp), "HOME": str(tmp), "PATH": f"{fake_bin}:{os.environ['PATH']}"}
+            self.assertEqual(subprocess.run([str(wrapper)], env=env, check=False).returncode, 0)
+            self.assertFalse(started.exists())
+            write_json(queue_dir / "queue-1-cmd.json", {"command_slug": "cmd"})
+            self.assertEqual(subprocess.run([str(wrapper)], env=env, check=False).returncode, 0)
+            self.assertEqual(started.read_text(encoding="utf-8").strip(), "-m bot_harness queue")
 
     def test_dispatcher_duplicate_check_skips_dispatch(self):
         with tempfile.TemporaryDirectory() as td:
