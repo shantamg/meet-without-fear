@@ -6,7 +6,7 @@
  */
 
 import React from 'react';
-import { FlatList, StyleSheet, Text } from 'react-native';
+import { FlatList, Platform, StyleSheet, Text } from 'react-native';
 import { act, screen, fireEvent, waitFor } from '@testing-library/react-native';
 import { render } from '../../utils/test-utils';
 import { ChatInterface, ChatMessage } from '../ChatInterface';
@@ -1372,5 +1372,23 @@ describe('TypingIndicator', () => {
           );
 
     expect(screen.getByTestId('typing-indicator')).toBeTruthy();
+  });
+
+  // react-native-web implements 'on-drag' by blurring the focused input on EVERY scroll event, including this
+  // list's own auto-scroll to the newest message, so what the user types while a reply arrives is lost.
+  it.each([
+    ['web', 'none'],
+    ['android', 'on-drag'],
+    ['ios', 'interactive'],
+  ] as const)('on %s, scrolling the list uses keyboardDismissMode %s', async (os, expected) => {
+    const platform = jest.replaceProperty(Platform, 'OS', os);
+    const flatList = spyOnFlatListProps();
+    try {
+      await render(<ChatInterface messages={[createMockMessage()]} onSendMessage={jest.fn()} />);
+      expect(flatList.props.keyboardDismissMode).toBe(expected);
+    } finally {
+      flatList.restore();
+      platform.restore();
+    }
   });
 });
