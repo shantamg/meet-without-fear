@@ -11,7 +11,7 @@
     "start": "node dist/backend/src/server.js",
     "test": "jest",
     "test:watch": "jest --watch",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit -p tsconfig.test.json",
     "lint": "eslint src/**/*.ts",
     "lint:fix": "eslint src/**/*.ts --fix",
     "migrate": "prisma migrate dev",
