@@ -13,7 +13,7 @@ from bot_harness import github_check, jobs, run
 from bot_harness.activity_journal import render_recent
 from bot_harness.agent_runtime import cleanup, setup_agent
 from bot_harness.config import BotConfig
-from bot_harness.dispatcher import build_prompt, dispatch_labels, scheduled
+from bot_harness.dispatcher import CostTrace, build_prompt, dispatch_labels, scheduled
 from bot_harness.dispatcher import main as dispatcher_main
 from bot_harness.json_store import append_jsonl, read_json, write_json
 from bot_harness.queue import process_one, select_next, slack_cancelled
@@ -259,7 +259,55 @@ class HarnessTests(unittest.TestCase):
                 ]
                 self.assertEqual([row["graphql_cost"] for row in rows], [7 if expected_samples else 0])
 
+    def test_dispatcher_without_gh_fails_before_clearing_the_gh_cache(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            env = self.env(tmp)
+            cached = tmp / ".cache" / "gh" / "entry"
+            cached.parent.mkdir(parents=True)
+            cached.write_text("cached", encoding="utf-8")
+            write_json(
+                Path(env["BOT_STATE_DIR"]) / "github-state.json",
+                {"fetched_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "issues": {}, "prs": {}},
+            )
+            empty_bin = tmp / "empty-bin"
+            empty_bin.mkdir()
+            with patch.dict(os.environ, env | {"HOME": str(tmp), "PATH": str(empty_bin)}, clear=False):
+                with self.assertRaises(FileNotFoundError):
+                    dispatcher_main([])
+            self.assertTrue(cached.exists())
+            self.assertFalse((Path(env["BOT_STATE_DIR"]) / "api-budget").exists())
+
+    def test_cost_trace_excludes_its_own_sample_and_skips_a_failed_one(self):
+        with tempfile.TemporaryDirectory() as td:
+            with patch.dict(os.environ, self.env(Path(td)), clear=False):
+                config = BotConfig.from_env()
+            budget_dir = config.bot_state_dir / "api-budget"
+            trace = CostTrace()
+            with patch("bot_harness.dispatcher.gh_usage", side_effect=ValueError), self.assertRaises(ValueError):
+                trace.begin()
+            trace.finish(config)
+            self.assertFalse(budget_dir.exists())
+
+            # reset at :00, first sample from :01 to :04, finish at :06
+            times = [datetime(2026, 1, 1, 0, 0, second, tzinfo=timezone.utc) for second in (0, 1, 4, 6)]
+            with (
+                patch("bot_harness.dispatcher.datetime") as clock,
+                patch("bot_harness.dispatcher.gh_usage", return_value={"graphql": 0, "rest": 0, "reset": 5}),
+            ):
+                clock.now.side_effect = times
+                trace.reset()
+                trace.begin()
+                trace.finish(config)
+            row = json.loads(next(budget_dir.glob("*.jsonl")).read_text(encoding="utf-8"))
+            self.assertEqual(row["duration_sec"], 3)
+
     def test_process_queue_wrapper_starts_python_only_for_queued_work(self):
+        for queue_name in ("queue", "queue[1]", "queue *"):
+            with self.subTest(queue_name=queue_name):
+                self.check_process_queue_wrapper(queue_name)
+
+    def check_process_queue_wrapper(self, queue_name):
         wrapper = Path(__file__).parents[1] / "process-queue.sh"
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
@@ -267,9 +315,9 @@ class HarnessTests(unittest.TestCase):
             fake_bin.mkdir()
             started = tmp / "python-started"
             write_executable(fake_bin / "python3", f"#!/bin/bash\necho \"$@\" > {started}\n")
-            queue_dir = tmp / "queue"
-            queue_dir.mkdir()
-            env = {**os.environ, **self.env(tmp), "HOME": str(tmp), "PATH": f"{fake_bin}:{os.environ['PATH']}"}
+            queue_dir = tmp / queue_name
+            queue_dir.mkdir(exist_ok=True)
+            env = {**os.environ, **self.env(tmp), "BOT_QUEUE_DIR": str(queue_dir), "HOME": str(tmp), "PATH": f"{fake_bin}:{os.environ['PATH']}"}
             self.assertEqual(subprocess.run([str(wrapper)], env=env, check=False).returncode, 0)
             self.assertFalse(started.exists())
             write_json(queue_dir / "queue-1-cmd.json", {"command_slug": "cmd"})

@@ -64,13 +64,20 @@ class CostTrace:
 
     def reset(self) -> None:
         self.started = int(datetime.now(timezone.utc).timestamp())
+        self.sampled = False
         self.before: dict | None = None
 
     def begin(self) -> None:
-        if self.before is None:
-            self.before = gh_usage()
+        if self.sampled:
+            return
+        self.sampled = True
+        sample_started = int(datetime.now(timezone.utc).timestamp())
+        self.before = gh_usage()
+        self.started += int(datetime.now(timezone.utc).timestamp()) - sample_started
 
     def finish(self, config: BotConfig) -> None:
+        if self.sampled and self.before is None:
+            return
         graphql_cost = rest_cost = 0
         if self.before is not None:
             after = gh_usage()
@@ -406,6 +413,9 @@ def main(argv: list[str] | None = None) -> int:
     config.claims_dir.mkdir(parents=True, exist_ok=True)
     config.bot_log_dir.mkdir(parents=True, exist_ok=True)
     registry = LabelRegistry(config.registry_file)
+    # Stop before any label scan, which clears the gh cache, if gh cannot run.
+    if shutil.which("gh") is None:
+        raise FileNotFoundError("gh is not installed or not executable")
     COST_TRACE.reset()
     try:
         if args and args[0] == "--scheduled":
