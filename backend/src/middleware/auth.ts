@@ -27,7 +27,7 @@ import { ApiResponse, ErrorCode, canonicalEmail, isUuidV7 } from '@meet-without-
 import { Prisma } from '../generated/prisma/client';
 import { logger } from '../lib/logger';
 import { identityBindingEnabled } from '../lib/prisma-identity';
-import { updateContext } from '../lib/request-context';
+import { getCurrentUserId, updateContext } from '../lib/request-context';
 import { isE2EBypassEnabled } from '../lib/e2e-bypass';
 import { resolveParticipant, type ResolvedParticipant } from '../services/participant-resolver';
 import { toPersonName } from '../utils/person-name';
@@ -399,6 +399,7 @@ async function handleClerkAuth(req: Request, res: Response, next: NextFunction, 
     if (!user) throw new UnauthorizedError('Authentication required');
     req.user = user;
     req.clerkUserId = clerkUserId;
+    verifiedRequests.set(req, user.id);
     next();
   } catch (error) {
     next(error);
@@ -410,13 +411,27 @@ async function handleClerkAuth(req: Request, res: Response, next: NextFunction, 
 // ============================================================================
 
 /**
+ * The requests this module authenticated by a verified Clerk token, each with the user it resolved. Private to the
+ * module: a `req.user` set anywhere else, or by the E2E bypass, is not in it.
+ */
+const verifiedRequests = new WeakMap<Request, string>();
+
+/** The request's token was verified, and its user is still the one on the request and the one bound to the database. */
+function isAlreadyVerified(req: Request): boolean {
+  const userId = verifiedRequests.get(req);
+  if (userId === undefined || req.user?.id !== userId) return false;
+  return !identityBindingEnabled() || getCurrentUserId() === userId;
+}
+
+/**
  * Requires authentication - returns 401 if not authenticated.
  *
- * Runs once per request: several routers mounted at the root (inner-thoughts, knowledge-base, …) apply it to every
- * path that passes through them, so a session route reaches it up to five times. Only this module sets `req.user`.
+ * Several routers mounted at the root (inner-thoughts, knowledge-base, …) apply it to every path that passes through
+ * them, so a session route reaches it up to five times. A verified token is checked once per request; the E2E bypass
+ * is applied every time.
  */
 export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
-  if (req.user) {
+  if (isAlreadyVerified(req)) {
     next();
     return;
   }

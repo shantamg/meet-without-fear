@@ -92,17 +92,32 @@ describe('Auth Middleware', () => {
   });
 
   describe('requireAuth', () => {
-    it('passes a request it has already authenticated on, without checking the token again', async () => {
-      // Routers mounted at the root each apply requireAuth to the same request.
-      const req = createMockRequest({ headers: { authorization: 'Bearer token' }, user: mockUser });
+    it.each([
+      ['no token', {}],
+      ['a bad token', { authorization: 'Bearer bad' }],
+    ])('does not trust a req.user it did not set itself: %s is 401', async (_case, headers) => {
+      mockVerifyToken.mockRejectedValue(new Error('Invalid token'));
+      const req = createMockRequest({ headers: headers as Record<string, string>, user: mockUser });
       const { res, statusMock } = createMockResponse();
       const next = jest.fn();
 
       await requireAuth(req as Request, res as Response, next);
 
-      expect(next).toHaveBeenCalledWith();
-      expect(statusMock).not.toHaveBeenCalled();
-      expect(mockVerifyToken).not.toHaveBeenCalled();
+      expect(statusMock).toHaveBeenCalledWith(401);
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it('a request optionalAuth let through signed out is still 401', async () => {
+      const req = createMockRequest({ headers: {} });
+      const { res, statusMock } = createMockResponse();
+      const passed = jest.fn();
+      await optionalAuth(req as Request, res as Response, passed);
+      expect(passed).toHaveBeenCalledWith();
+
+      const next = jest.fn();
+      await requireAuth(req as Request, res as Response, next);
+      expect(statusMock).toHaveBeenCalledWith(401);
+      expect(next).not.toHaveBeenCalled();
     });
 
     it('returns 500 when CLERK_SECRET_KEY is not configured', async () => {

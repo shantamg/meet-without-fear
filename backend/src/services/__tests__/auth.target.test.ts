@@ -16,7 +16,9 @@
  */
 
 import { isTargetShape } from '../../testing/golden/shape';
-import { adaAndBob, openTargetRun, type TargetRun } from './target-roles';
+import { Agent, createServer, get as httpGet, type Server } from 'http';
+import type { AddressInfo } from 'net';
+import { actingAs, adaAndBob, openTargetRun, randomUuidV7, type TargetRun } from './target-roles';
 
 const mockVerifyToken = jest.fn();
 const mockGetUser = jest.fn();
@@ -27,6 +29,17 @@ jest.mock('@clerk/express', () => ({
 
 const describeTarget = isTargetShape() ? describe : describe.skip;
 jest.setTimeout(180_000);
+
+/** GET over the given agent's socket. */
+function fetchOver(agent: Agent, port: number, path: string, headers: Record<string, string>) {
+  return new Promise<{ status: number; body: any }>((resolve, reject) => {
+    httpGet({ host: '127.0.0.1', port, path, headers, agent }, res => {
+      let text = '';
+      res.on('data', chunk => (text += chunk));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body: text ? JSON.parse(text) : null }));
+    }).on('error', reject);
+  });
+}
 
 type ClerkEmail = { id: string; emailAddress: string; verification: { status: string } | null };
 const verified = (id: string, emailAddress: string): ClerkEmail => ({
@@ -386,6 +399,92 @@ describeTarget('auth middleware on the target user / user_identity tables', () =
       (await request(app).get('/api/v1/auth/me').set('x-e2e-user-id', id).set('x-e2e-user-email', 'bypass@e2e.test'))
         .status,
     ).toBe(200);
+  });
+
+  it('one keep-alive connection, bypass off: each request is authenticated by its own token, once', async () => {
+    const subjects: Record<string, string> = { ada: 'user_kaAda', bob: 'user_kaBob', stranger: 'user_kaStranger' };
+    const [stranger] = await run.sql<{ id: string }>(
+      `INSERT INTO "user" (email) VALUES ('ka-stranger@example.test') RETURNING id`,
+    );
+    const userIds: Record<string, string> = { ada: ids.adaUser, bob: ids.bobUser, stranger: stranger.id };
+    for (const name of Object.keys(subjects)) {
+      await run.sql(`DELETE FROM user_identity WHERE provider = 'clerk' AND user_id = $1`, [userIds[name]]);
+      await run.sql(`INSERT INTO user_identity (provider, subject, user_id) VALUES ('clerk', $1, $2)`, [
+        subjects[name],
+        userIds[name],
+      ]);
+    }
+    mockVerifyToken.mockImplementation(async (token: string) => {
+      if (!subjects[token]) throw new Error('Invalid token');
+      return { sub: subjects[token] };
+    });
+
+    const server: Server = createServer(app);
+    let connections = 0;
+    server.on('connection', () => connections++);
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+    const get = async (path: string, headers: Record<string, string>) => {
+      mockVerifyToken.mockClear();
+      const res = await fetchOver(agent, (server.address() as AddressInfo).port, path, headers);
+      return { ...res, checks: mockVerifyToken.mock.calls.length };
+    };
+    const bearer = (name: string) => ({ authorization: `Bearer ${name}` });
+    const progress = `/api/v1/sessions/${ids.session}/progress`;
+    try {
+      // The session route passes requireAuth in several routers: one token check.
+      expect(await get(progress, bearer('ada'))).toMatchObject({ status: 200, checks: 1 });
+      expect((await get('/api/v1/auth/me', bearer('ada'))).body.data.user.id).toBe(ids.adaUser);
+      const posing = { 'x-e2e-user-id': ids.adaUser, 'x-e2e-user-email': 'ada@e2e.test', user: ids.adaUser };
+      expect((await get(`${progress}?user=${ids.adaUser}`, posing)).status).toBe(401);
+      expect((await get(progress, bearer('invalid'))).status).toBe(401);
+      expect(await get(progress, bearer('stranger'))).toMatchObject({ status: 403, checks: 1 });
+      expect(await get(progress, bearer('bob'))).toMatchObject({ status: 200, checks: 1 });
+      expect((await get('/api/v1/auth/me', bearer('bob'))).body.data.user.id).toBe(ids.bobUser);
+      expect(connections).toBe(1);
+    } finally {
+      agent.destroy();
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+
+  it('requireAuth twice on one request: a verified token is checked once, the E2E bypass every time', async () => {
+    const { requireAuth } = await import('../../middleware/auth');
+    const pass = async (req: { headers: Record<string, string>; user?: { id: string } }) => {
+      const next = jest.fn();
+      await requireAuth(req as never, {} as never, next);
+      expect(next.mock.calls).toEqual([[]]);
+      return req.user?.id;
+    };
+    await run.sql(`DELETE FROM user_identity WHERE provider = 'clerk' AND user_id = $1`, [ids.adaUser]);
+    await run.sql(`INSERT INTO user_identity (provider, subject, user_id) VALUES ('clerk', 'user_twice', $1)`, [
+      ids.adaUser,
+    ]);
+    mockVerifyToken.mockResolvedValue({ sub: 'user_twice' });
+    await actingAs(ids.adaUser, async () => {
+      const req = { headers: { authorization: 'Bearer t' } } as {
+        headers: Record<string, string>;
+        user?: { id: string };
+      };
+      expect(await pass(req)).toBe(ids.adaUser);
+      expect(await pass(req)).toBe(ids.adaUser);
+      expect(mockVerifyToken).toHaveBeenCalledTimes(1);
+      // Another user put on the request after that is not taken over: the token decides again.
+      req.user = { id: ids.bobUser };
+      expect(await pass(req)).toBe(ids.adaUser);
+      expect(mockVerifyToken).toHaveBeenCalledTimes(2);
+    });
+
+    process.env.E2E_AUTH_BYPASS = 'true';
+    const [first, second] = [randomUuidV7(), randomUuidV7()];
+    await actingAs(first, async () => {
+      const req = {
+        headers: { 'x-e2e-user-id': first, 'x-e2e-user-email': 'twice-1@e2e.test' } as Record<string, string>,
+      };
+      expect(await pass(req)).toBe(first);
+      req.headers = { 'x-e2e-user-id': second, 'x-e2e-user-email': 'twice-2@e2e.test' };
+      expect(await pass(req)).toBe(second);
+    });
   });
 
   it('requireSessionAccess: a participant passes, a missing session is 404, a stranger 403', async () => {
