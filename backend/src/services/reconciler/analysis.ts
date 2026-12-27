@@ -465,27 +465,27 @@ export function getDefaultReconcilerResult(): ReconcilerResult {
 export const GAP_SEVERITIES = ['none', 'minor', 'moderate', 'significant'];
 
 /**
- * The field types a ReconcilerResult row needs. Labels stay plain text, as in
- * the table: an unusual severity or action has always been saved and still is.
+ * The fields and types the ReconcilerResult DTO requires. Labels stay plain text,
+ * as in the table: an unusual severity or action has always been saved and still is.
  */
 const storableAnalysisSchema = z.object({
   alignment: z.object({
     score: z.number(),
     summary: z.string(),
-    correctlyIdentified: z.array(z.string()).optional(),
+    correctlyIdentified: z.array(z.string()),
   }),
   gaps: z.object({
     severity: z.string(),
     summary: z.string(),
     missedFeelings: z.array(z.string()),
-    misattributions: z.array(z.string()).optional(),
-    mostImportantGap: z.string().nullish(),
+    misattributions: z.array(z.string()),
+    mostImportantGap: z.string().nullable(),
   }),
   recommendation: z.object({
     action: z.string(),
     rationale: z.string(),
     sharingWouldHelp: z.boolean(),
-    suggestedShareFocus: z.string().nullish(),
+    suggestedShareFocus: z.string().nullable(),
   }),
 });
 

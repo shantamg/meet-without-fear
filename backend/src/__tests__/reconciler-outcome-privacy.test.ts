@@ -29,10 +29,11 @@ jest.mock('../services/empathy-status', () => ({
 
 import { consentToShare, resubmitEmpathy } from '../controllers/stage2';
 import { getSonnetResponse } from '../lib/bedrock';
+import { logger } from '../lib/logger';
 import { prisma } from '../lib/prisma';
 import * as breaker from '../services/reconciler/circuit-breaker';
 import { runReconcilerForDirection } from '../services/reconciler';
-import { resetAblyClient } from '../services/realtime';
+import { publishSessionEvent, resetAblyClient } from '../services/realtime';
 import { captureLogs } from '../testing/log-capture';
 
 const MARKER = 'zqx-private-words';
@@ -127,5 +128,19 @@ it('a failed notification is logged by class only, where it fails and where it i
   const text = await logs.text();
   expect(text).toMatch(/Failed to publish empathy\.status_updated.*TypeError/);
   expect(text).toMatch(/Failed to notify guesser of AWAITING_SHARING status.*TypeError/);
+  expect(text).not.toContain(MARKER);
+});
+
+it('a failed update of the session members is logged by class only', async () => {
+  // notifySessionMembers handles its own failures, so only its first line, outside its try, can reject.
+  const info = logger.info;
+  const spy = jest.spyOn(logger, 'info').mockImplementation(((message: string, ...rest: unknown[]) => {
+    if (message.startsWith('[notifySessionMembers] Called')) throw new TypeError(MARKER);
+    return (info as (...args: unknown[]) => unknown)(message, ...rest);
+  }) as never);
+  await publishSessionEvent('s', 'partner.stage_completed', { stage: 2 });
+  const text = await logs.text();
+  spy.mockRestore();
+  expect(text).toMatch(/Failed to notify session members:.*TypeError/);
   expect(text).not.toContain(MARKER);
 });

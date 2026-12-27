@@ -341,6 +341,45 @@ describe('fields the model fills in with something other than what was asked for
   });
 });
 
+describe('an analysis is saved only when every required field is there', () => {
+  const analyze = (change: (reply: Record<string, Record<string, unknown>>) => void) => {
+    const reply: Record<string, Record<string, unknown>> = {
+      alignment: { score: 80, summary: 's', correctlyIdentified: [] },
+      gaps: { severity: 'none', summary: 's', missedFeelings: [], misattributions: [], mostImportantGap: null },
+      recommendation: { action: 'PROCEED', rationale: 'r', sharingWouldHelp: false, suggestedShareFocus: null },
+    };
+    change(reply);
+    sonnet.mockResolvedValue(JSON.stringify(reply));
+    db.reconcilerResult.findFirst.mockResolvedValue(null);
+    db.reconcilerResult.create.mockReset().mockResolvedValue({});
+    return analyzeEmpathyGap({
+      sessionId: 's1', guesser: { id: 'a', name: 'A' }, subject: { id: 'b', name: 'B' },
+      empathyStatement: 'x', witnessingContent: { userMessages: 'x', themes: [] },
+    });
+  };
+  const lists = [['alignment', 'correctlyIdentified'], ['gaps', 'missedFeelings'], ['gaps', 'misattributions']];
+  const nullable = [['gaps', 'mostImportantGap'], ['recommendation', 'suggestedShareFocus']];
+
+  it.each([...lists, ...nullable])('%s.%s left out: rejected, no write', async (part, field) => {
+    await expect(analyze((reply) => { delete reply[part][field]; })).rejects.toThrow('missing or wrongly typed fields');
+    expect(db.reconcilerResult.create).not.toHaveBeenCalled();
+  });
+
+  it.each(lists)('%s.%s is null: rejected, no write', async (part, field) => {
+    await expect(analyze((reply) => { reply[part][field] = null; })).rejects.toThrow('missing or wrongly typed fields');
+    expect(db.reconcilerResult.create).not.toHaveBeenCalled();
+  });
+
+  it('complete, with null where null is allowed: saved and returned', async () => {
+    const result = await analyze(() => undefined);
+    expect(result.gaps).toEqual({ severity: 'none', summary: 's', missedFeelings: [], misattributions: [], mostImportantGap: null });
+    expect(db.reconcilerResult.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      alignmentScore: 80, correctlyIdentified: [], missedFeelings: [], misattributions: [],
+      mostImportantGap: null, suggestedShareFocus: null, recommendedAction: 'PROCEED',
+    }) });
+  });
+});
+
 describe('counts of values that are not the string or list they were cast to', () => {
   const malformed: Array<[string, unknown]> = [
     ['an object with a text length', { length: MARKER }],
