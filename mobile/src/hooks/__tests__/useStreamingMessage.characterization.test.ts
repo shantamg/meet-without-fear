@@ -515,17 +515,30 @@ describe('useStreamingMessage unmount cleanup (defect fix)', () => {
   it('does not create a stream when the component unmounts while auth is still pending', async () => {
     // The MAJOR case: cleanup can only release refs that exist when it runs,
     // and the transport is built only after the auth await resolves.
+    const queryClient = createQueryClient();
+    const { result, unmount } = await renderHook(() => useStreamingMessage(), {
+          wrapper: createWrapper(queryClient),
+        });
+
+    // A finished turn first: it leaves its trailing reconciliation refetch
+    // pending, the one timer here that would act after unmount if it survived.
+    await act(async () => {
+      await result.current.sendMessage({
+        sessionId: SESSION_ID,
+        content: 'answered',
+        currentStage: Stage.WITNESS,
+      });
+    });
+    await act(() => {
+            emit(mockEventSourceInstances[0], 'complete', { messageId: 'msg-ai-1', metadata: {} });
+          });
+
     let releaseToken: (token: string) => void = () => undefined;
     (getAuthToken as jest.Mock).mockImplementationOnce(
       () => new Promise<string>((resolve) => {
         releaseToken = resolve;
       })
     );
-
-    const queryClient = createQueryClient();
-    const { result, unmount } = await renderHook(() => useStreamingMessage(), {
-          wrapper: createWrapper(queryClient),
-        });
 
     let sendPromise: Promise<void> = Promise.resolve();
     await act(() => {
@@ -536,8 +549,13 @@ describe('useStreamingMessage unmount cleanup (defect fix)', () => {
             });
           });
 
-    // Auth has not resolved yet, so no transport exists to clean up.
-    expect(mockEventSourceInstances).toHaveLength(0);
+    // Auth has not resolved yet, so this turn has no transport to clean up.
+    expect(mockEventSourceInstances).toHaveLength(1);
+
+    // Both, because the trailing refetch calls `refetchQueries` directly.
+    const refetchSpy = jest.spyOn(queryClient, 'refetchQueries');
+    const invalidateSpy = jest.spyOn(queryClient, 'invalidateQueries');
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 
     await unmount();
 
@@ -547,15 +565,14 @@ describe('useStreamingMessage unmount cleanup (defect fix)', () => {
     });
 
     // The resumed callback must abandon rather than build an orphan.
-    expect(mockEventSourceInstances).toHaveLength(0);
+    expect(mockEventSourceInstances).toHaveLength(1);
 
-    // And nothing it might have scheduled can fire later.
-    const refetchSpy = jest.spyOn(queryClient, 'invalidateQueries');
-    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    // And nothing either turn scheduled can fire later.
     await act(() => {
             jest.advanceTimersByTime(120_000);
           });
     expect(refetchSpy).not.toHaveBeenCalled();
+    expect(invalidateSpy).not.toHaveBeenCalled();
     expect(warnSpy).not.toHaveBeenCalled();
 
     queryClient.clear();
