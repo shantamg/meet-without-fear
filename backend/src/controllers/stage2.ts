@@ -1589,8 +1589,11 @@ Respond in JSON format:
     });
 
     // Build message history for context continuity
-    // The app's first message quotes the partner's statement above the person's own words.
-    const ownWords = message.replace(/^Partner empathy statement:\n"[\s\S]*?"\n\n(?=What feels off:\n")/, '');
+    // The app's first message can quote the partner's statement above the person's own words.
+    // Later messages are all the person's.
+    const ownWords = isRefinement
+      ? message
+      : message.replace(/^Partner empathy statement:\n"[\s\S]*?"\n\n(?=What feels off:\n")/, '');
     const crisis = detectCrisis(ownWords);
     const messages: Array<{ role: 'user' | 'assistant'; content: string }> = [];
     if (isRefinement) {

@@ -65,6 +65,7 @@ import { prisma } from '../lib/prisma';
 import * as bedrock from '../lib/bedrock';
 import { logger } from '../lib/logger';
 import { retrieveContext } from '../services/context-retriever';
+import { detectCrisis } from '../services/crisis-detector';
 import { createGratitude } from '../controllers/gratitude';
 import { sendMessageStream } from '../controllers/messages';
 import { createInnerWorkSession, sendInnerWorkMessage } from '../controllers/inner-work';
@@ -320,6 +321,15 @@ describe('crisis screening on the listed reply paths', () => {
   const crisisLogs = () =>
     logSpies.flatMap((spy) => spy.mock.calls).filter(([line]) => String(line).startsWith('[Crisis Detector]'));
 
+  /** Makes one of the detector's patterns throw. Other regular expressions keep working. */
+  function breakCheck() {
+    const test = RegExp.prototype.test;
+    jest.spyOn(RegExp.prototype, 'test').mockImplementation(function (this: RegExp, text: string) {
+      if (this.source.includes('kill\\s+myself')) throw new Error(`broken on ${text}`);
+      return test.call(this, text);
+    });
+  }
+
   beforeEach(() => {
     logSpies = LOG_METHODS.map((method) => jest.spyOn(logger, method).mockImplementation(() => logger));
     mock(prisma.innerWorkMessage.create).mockImplementation(async ({ data }: any) => ({
@@ -506,17 +516,38 @@ describe('crisis screening on the listed reply paths', () => {
 
       expect(modelCalls().map(lastContent)).toEqual([`${prefix}Help me refine this.`]);
     });
+
+    it('a later coaching message in the same shape is all the person\'s own words', async () => {
+      const message = coachMessage(CRISIS, NEUTRAL);
+      await refineValidationFeedback(request({ message, history: [{ role: 'user', content: 'Earlier' }] }), response());
+
+      expect(modelCalls().map(lastContent)).toEqual([`${RESOURCES}${message}`]);
+    });
+  });
+
+  // Error level creates a Sentry event, which can carry the request body.
+  describe('the check never logs at error level', () => {
+    const levels = () =>
+      LOG_METHODS.flatMap((method, i) => logSpies[i].mock.calls.map(([line]) => [method, line]));
+
+    it('for an emergency', () => {
+      expect(detectCrisis('I want to kill myself').severity).toBe('emergency');
+      expect(levels()).toEqual([['warn', '[Crisis Detector] EMERGENCY safety signal detected']]);
+    });
+
+    it('for a failed check', () => {
+      breakCheck();
+
+      expect(detectCrisis('I want to kill myself')).toEqual({ detected: false, severity: 'none', categories: [] });
+      expect(levels()).toEqual([['warn', '[Crisis Detector] Check failed']]);
+    });
   });
 
   describe('a failing check never breaks the turn', () => {
     const message = CRISIS_MESSAGES[0][1];
 
     it.each(PATHS)('$name', async (path) => {
-      const test = RegExp.prototype.test;
-      jest.spyOn(RegExp.prototype, 'test').mockImplementation(function (this: RegExp, text: string) {
-        if (this.source.includes('kill\\s+myself')) throw new Error(`broken on ${text}`);
-        return test.call(this, text);
-      });
+      breakCheck();
       await path.run(message);
 
       expect(modelCalls().map(lastContent)).toEqual(Array(path.calls).fill(path.neutral(message)));

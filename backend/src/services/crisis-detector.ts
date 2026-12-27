@@ -137,7 +137,7 @@ export function detectCrisis(message: string): CrisisDetectionResult {
     return runCrisisCheck(message);
   } catch {
     try {
-      logger.error('[Crisis Detector] Check failed');
+      logger.warn('[Crisis Detector] Check failed');
     } catch {
       // The logger itself may be what failed.
     }
@@ -161,7 +161,8 @@ function runCrisisCheck(message: string): CrisisDetectionResult {
   const detected = highestSeverity !== 'none';
   const categories = Array.from(matchedCategories);
 
-  // Log at appropriate level
+  // Never log at error level here: that creates a Sentry event, and Sentry can
+  // attach the request body, which holds the person's message.
   if (detected) {
     const logData = {
       severity: highestSeverity,
@@ -177,7 +178,7 @@ function runCrisisCheck(message: string): CrisisDetectionResult {
         logger.warn('[Crisis Detector] Urgent safety signal detected', logData);
         break;
       case 'emergency':
-        logger.error('[Crisis Detector] EMERGENCY safety signal detected', logData);
+        logger.warn('[Crisis Detector] EMERGENCY safety signal detected', logData);
         break;
     }
   }
