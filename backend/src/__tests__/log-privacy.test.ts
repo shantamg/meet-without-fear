@@ -324,11 +324,11 @@ describe('fields the model fills in with something other than what was asked for
     await expectLoggedWithoutContent();
   });
 
-  it('empathy gap analysis: severity, action and score are free text', async () => {
+  it('empathy gap analysis: severity and action are free text', async () => {
     db.reconcilerResult.findFirst.mockResolvedValue(null);
     db.reconcilerResult.create.mockResolvedValue({});
     sonnet.mockResolvedValue(JSON.stringify({
-      alignment: { score: MARKER, summary: '', correctlyIdentified: [] },
+      alignment: { score: 1, summary: '', correctlyIdentified: [] },
       gaps: { severity: MARKER, summary: '', missedFeelings: [], misattributions: [], mostImportantGap: null },
       recommendation: { action: MARKER, rationale: '', sharingWouldHelp: false, suggestedShareFocus: null },
     }));
@@ -353,7 +353,14 @@ describe('counts of values that are not the string or list they were cast to', (
   it.each(malformed)('safeCount: %s', (_label, value) => expect(safeCount(value)).toBe('invalid'));
   it('safeCount: a real string and a real list', () => expect([safeCount('abc'), safeCount([1, 2])]).toEqual([3, 2]));
 
-  it.each(malformed)('empathy gap analysis: missedFeelings and themes: %s', async (_label, value) => {
+  it.each<[string, () => unknown]>([
+    ['a revoked proxy', () => { const { proxy, revoke } = Proxy.revocable([], {}); revoke(); return proxy; }],
+    ['a list whose length throws', () => new Proxy([], { get() { throw new Error(MARKER); } })],
+    ...[MARKER, -1, 1.5, NaN, Infinity, 2 ** 32, null].map((length): [string, () => unknown] =>
+      [`a list whose length is ${length}`, () => new Proxy([], { get: () => length })]),
+  ])('safeCount: %s', (_label, make) => expect(safeCount(make())).toBe('invalid'));
+
+  it.each(malformed)('empathy gap analysis: a malformed missedFeelings is rejected before any write, and malformed themes are not logged: %s', async (_label, value) => {
     db.reconcilerResult.findFirst.mockResolvedValue(null);
     db.reconcilerResult.create.mockResolvedValue({});
     sonnet.mockResolvedValue(JSON.stringify({
@@ -362,9 +369,11 @@ describe('counts of values that are not the string or list they were cast to', (
       recommendation: { action: 'PROCEED', rationale: '', sharingWouldHelp: false, suggestedShareFocus: null },
     }));
     const input = { sessionId: 's1', guesser: { id: 'a', name: 'A' }, subject: { id: 'b', name: 'B' }, empathyStatement: 'x' };
-    await analyzeEmpathyGap({ ...input, witnessingContent: { userMessages: 'x', themes: [] } }).catch(() => undefined);
-    expect(await logs.text()).toContain('AI analysis complete');
+    db.reconcilerResult.create.mockClear();
+    await expect(analyzeEmpathyGap({ ...input, witnessingContent: { userMessages: 'x', themes: [] } }))
+      .rejects.toThrow('missing or wrongly typed fields');
     await analyzeEmpathyGap({ ...input, witnessingContent: { userMessages: 'x', themes: value as never } }).catch(() => undefined);
+    expect(db.reconcilerResult.create).not.toHaveBeenCalled();
     await expectLoggedWithoutContent();
   });
 

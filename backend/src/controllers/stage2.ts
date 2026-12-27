@@ -30,6 +30,7 @@ import { embedSessionContent } from '../services/embedding';
 import { updateSessionSummary } from '../services/conversation-summarizer';
 import {
   runReconciler,
+  outcomeForLog,
   getShareSuggestionForUser,
   respondToShareSuggestion as reconcilerRespondToShareSuggestion,
   getSharedContextForGuesser,
@@ -153,9 +154,10 @@ async function triggerReconcilerAndUpdateStatuses(sessionId: string): Promise<vo
         },
       });
 
+      const outcomeA = outcomeForLog(result.aUnderstandingB);
       logger.info(
         `[triggerReconcilerAndUpdateStatuses] Updated User A's attempt to ${statusA} ` +
-        `(alignment: ${result.aUnderstandingB.alignment.score}%, gaps: ${result.aUnderstandingB.gaps.severity})`
+        `(alignment: ${outcomeA.alignmentScore}%, gaps: ${outcomeA.gapSeverity})`
       );
 
       // Only generate share suggestion if AWAITING_SHARING and context not already shared
@@ -216,9 +218,10 @@ async function triggerReconcilerAndUpdateStatuses(sessionId: string): Promise<vo
         },
       });
 
+      const outcomeB = outcomeForLog(result.bUnderstandingA);
       logger.info(
         `[triggerReconcilerAndUpdateStatuses] Updated User B's attempt to ${statusB} ` +
-        `(alignment: ${result.bUnderstandingA.alignment.score}%, gaps: ${result.bUnderstandingA.gaps.severity})`
+        `(alignment: ${outcomeB.alignmentScore}%, gaps: ${outcomeB.gapSeverity})`
       );
 
       // Only generate share suggestion if AWAITING_SHARING and context not already shared
@@ -2238,9 +2241,10 @@ async function triggerReconcilerForUser(
       return;
     }
 
+    const outcome = outcomeForLog(result.result);
     logger.info(
       `[triggerReconcilerForUser] Reconciler complete: ` +
-      `alignment=${result.result.alignment.score}%, gaps=${result.result.gaps.severity}, ` +
+      `alignment=${outcome.alignmentScore}%, gaps=${outcome.gapSeverity}, ` +
       `empathyStatus=${result.empathyStatus}`
     );
 

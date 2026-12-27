@@ -35,6 +35,7 @@ export {
 export {
   analyzeEmpathyGap,
   loadRecentSubjectStage2Turns,
+  outcomeForLog,
   runReconciler,
 } from './analysis';
 

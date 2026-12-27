@@ -49,9 +49,18 @@ export function knownLabel(value: unknown, known: readonly string[]): string {
 /**
  * The length of a real string or array. Model output and unvalidated JSON are
  * only cast to a type, so a "string" may be an object whose `length` is text.
+ * Never throws, and a number it returns is always a possible array length.
  */
 export function safeCount(value: unknown): number | 'invalid' {
-  return typeof value === 'string' || Array.isArray(value) ? value.length : 'invalid';
+  try {
+    if (typeof value !== 'string' && !Array.isArray(value)) return 'invalid';
+    const length: unknown = value.length; // a proxy over an array can answer with anything
+    return Number.isInteger(length) && (length as number) >= 0 && (length as number) <= 0xffffffff
+      ? (length as number)
+      : 'invalid';
+  } catch {
+    return 'invalid';
+  }
 }
 
 const KNOWN_ERROR_CLASSES = [

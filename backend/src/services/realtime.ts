@@ -1,5 +1,6 @@
 import Ably from 'ably';
 import { logger } from '../lib/logger';
+import { errorForLog } from '../lib/log-redaction';
 import { ablyCircuitBreaker } from '../utils/circuit-breaker';
 import { sendPushNotification } from './push';
 
@@ -247,12 +248,12 @@ export async function publishSessionEvent<
     if (!TRANSIENT_EVENTS.has(event)) {
       // Fire and forget - don't block on user channel updates
       notifySessionMembers(sessionId, excludeUserId).catch((err) =>
-        logger.warn(`[Realtime] Failed to notify session members:`, err)
+        logger.warn(`[Realtime] Failed to notify session members:`, errorForLog(err))
       );
     }
   } catch (error) {
     ablyCircuitBreaker.recordFailure('publishSessionEvent');
-    logger.error(`[Realtime] Failed to publish ${event} to session ${sessionId}:`, error);
+    logger.error(`[Realtime] Failed to publish ${event} to session ${sessionId}:`, errorForLog(error));
     throw error;
   }
 }

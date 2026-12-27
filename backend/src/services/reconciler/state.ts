@@ -345,7 +345,7 @@ export async function runReconcilerForDirection(
     subjectName: subjectInfo.name,
     message: `${subjectInfo.name} is considering a suggestion to share more`,
   }).catch((err) => {
-    logger.warn('Failed to notify guesser of AWAITING_SHARING status', { error: (err as Error).message });
+    logger.warn('Failed to notify guesser of AWAITING_SHARING status', errorForLog(err));
   });
 
   return {
