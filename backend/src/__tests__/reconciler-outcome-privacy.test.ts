@@ -118,6 +118,36 @@ describe.each(['fresh', 'cached'] as const)('a severity that is free text, %s re
   });
 });
 
+describe('a fresh reply that leaves out mostImportantGap', () => {
+  beforeEach(() => {
+    db.reconcilerResult.findFirst.mockResolvedValue(null);
+    db.reconcilerResult.create.mockClear();
+    sonnet.mockResolvedValue(JSON.stringify({
+      alignment: { score: 80, summary: MARKER, correctlyIdentified: [] },
+      gaps: { severity: 'none', summary: MARKER, missedFeelings: [], misattributions: [] },
+      recommendation: { action: 'PROCEED', rationale: MARKER, sharingWouldHelp: false, suggestedShareFocus: null },
+    }));
+  });
+
+  it('consent: both directions complete', async () => {
+    db.empathyAttempt.findFirst.mockImplementation(({ where }) =>
+      Promise.resolve(where.status ? null : { id: where.sourceUserId, status: 'ANALYZING', content: 'x', sharedAt: new Date() }));
+    const text = await call(consentToShare, { consent: true }, "Updated User B's attempt");
+    expect(text).toMatch(/Updated User A's attempt to READY \(alignment: 80%, gaps: none\)/);
+    expect(text).toMatch(/Updated User B's attempt to READY \(alignment: 80%, gaps: none\)/);
+    expect(db.reconcilerResult.create).toHaveBeenCalledTimes(2);
+    expect(text).not.toContain(MARKER);
+  });
+
+  it('resubmit: completes', async () => {
+    db.empathyAttempt.findFirst.mockResolvedValue({ id: 'e', status: 'REFINING', content: 'old', revisionCount: 0, sharedAt: new Date() });
+    const text = await call(resubmitEmpathy, { content: 'new' }, 'Reconciler complete');
+    expect(text).toContain('alignment=80%, gaps=none, empathyStatus=READY');
+    expect(db.reconcilerResult.create).toHaveBeenCalledTimes(1);
+    expect(text).not.toContain(MARKER);
+  });
+});
+
 it('a failed notification is logged by class only, where it fails and where it is caught', async () => {
   analysis('cached', 'OFFER_SHARING');
   db.empathyAttempt.findFirst.mockImplementation(({ where }) =>

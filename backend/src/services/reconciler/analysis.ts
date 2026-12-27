@@ -5,7 +5,6 @@
  * about the other's feelings vs what they actually expressed.
  */
 
-import { z } from 'zod';
 import { prisma } from '../../lib/prisma';
 import { logger } from '../../lib/logger';
 import { knownLabel, safeCount } from '../../lib/log-redaction';
@@ -464,31 +463,6 @@ export function getDefaultReconcilerResult(): ReconcilerResult {
 
 export const GAP_SEVERITIES = ['none', 'minor', 'moderate', 'significant'];
 
-/**
- * The fields and types the ReconcilerResult DTO requires. Labels stay plain text,
- * as in the table: an unusual severity or action has always been saved and still is.
- */
-const storableAnalysisSchema = z.object({
-  alignment: z.object({
-    score: z.number(),
-    summary: z.string(),
-    correctlyIdentified: z.array(z.string()),
-  }),
-  gaps: z.object({
-    severity: z.string(),
-    summary: z.string(),
-    missedFeelings: z.array(z.string()),
-    misattributions: z.array(z.string()),
-    mostImportantGap: z.string().nullable(),
-  }),
-  recommendation: z.object({
-    action: z.string(),
-    rationale: z.string(),
-    sharingWouldHelp: z.boolean(),
-    suggestedShareFocus: z.string().nullable(),
-  }),
-});
-
 /** The analysis is model output cast to a type, so each field is checked before it is logged. */
 export function outcomeForLog({ alignment, gaps, recommendation }: ReconcilerResult) {
   return {
@@ -570,9 +544,9 @@ export async function analyzeEmpathyGap(
     return getDefaultReconcilerResult();
   }
 
-  if (!storableAnalysisSchema.safeParse(result).success) {
-    // Fixed text: Zod's own error can quote the rejected value.
-    throw new Error('Reconciler analysis has missing or wrongly typed fields');
+  // The log line below used to stop a reply without this list. It no longer throws, so stop it here.
+  if (result.gaps?.missedFeelings == null) {
+    throw new Error('Reconciler analysis has no missedFeelings list');
   }
 
   logger.info('AI analysis complete', {

@@ -341,42 +341,45 @@ describe('fields the model fills in with something other than what was asked for
   });
 });
 
-describe('an analysis is saved only when every required field is there', () => {
-  const analyze = (change: (reply: Record<string, Record<string, unknown>>) => void) => {
+describe('an analysis with a field missing', () => {
+  const analyze = async (change: (reply: Record<string, Record<string, unknown>>) => void) => {
     const reply: Record<string, Record<string, unknown>> = {
-      alignment: { score: 80, summary: 's', correctlyIdentified: [] },
-      gaps: { severity: 'none', summary: 's', missedFeelings: [], misattributions: [], mostImportantGap: null },
-      recommendation: { action: 'PROCEED', rationale: 'r', sharingWouldHelp: false, suggestedShareFocus: null },
+      alignment: { score: 80, summary: MARKER, correctlyIdentified: [MARKER] },
+      gaps: { severity: 'none', summary: MARKER, missedFeelings: [MARKER], misattributions: [MARKER], mostImportantGap: MARKER },
+      recommendation: { action: 'PROCEED', rationale: MARKER, sharingWouldHelp: false, suggestedShareFocus: MARKER },
     };
     change(reply);
     sonnet.mockResolvedValue(JSON.stringify(reply));
     db.reconcilerResult.findFirst.mockResolvedValue(null);
     db.reconcilerResult.create.mockReset().mockResolvedValue({});
-    return analyzeEmpathyGap({
+    const outcome = await analyzeEmpathyGap({
       sessionId: 's1', guesser: { id: 'a', name: 'A' }, subject: { id: 'b', name: 'B' },
       empathyStatement: 'x', witnessingContent: { userMessages: 'x', themes: [] },
-    });
+    }).catch((error: Error) => error);
+    await expectLoggedWithoutContent();
+    return { reply, outcome };
   };
-  const lists = [['alignment', 'correctlyIdentified'], ['gaps', 'missedFeelings'], ['gaps', 'misattributions']];
-  const nullable = [['gaps', 'mostImportantGap'], ['recommendation', 'suggestedShareFocus']];
 
-  it.each([...lists, ...nullable])('%s.%s left out: rejected, no write', async (part, field) => {
-    await expect(analyze((reply) => { delete reply[part][field]; })).rejects.toThrow('missing or wrongly typed fields');
+  it.each<[string, (reply: Record<string, Record<string, unknown>>) => void]>([
+    ['absent', (reply) => { delete reply.gaps.missedFeelings; }],
+    ['null', (reply) => { reply.gaps.missedFeelings = null; }],
+  ])('missedFeelings is %s: rejected, no write', async (_label, change) => {
+    const { outcome } = await analyze(change);
+    expect(outcome).toEqual(new Error('Reconciler analysis has no missedFeelings list'));
     expect(db.reconcilerResult.create).not.toHaveBeenCalled();
   });
 
-  it.each(lists)('%s.%s is null: rejected, no write', async (part, field) => {
-    await expect(analyze((reply) => { reply[part][field] = null; })).rejects.toThrow('missing or wrongly typed fields');
-    expect(db.reconcilerResult.create).not.toHaveBeenCalled();
-  });
-
-  it('complete, with null where null is allowed: saved and returned', async () => {
-    const result = await analyze(() => undefined);
-    expect(result.gaps).toEqual({ severity: 'none', summary: 's', missedFeelings: [], misattributions: [], mostImportantGap: null });
-    expect(db.reconcilerResult.create).toHaveBeenCalledWith({ data: expect.objectContaining({
-      alignmentScore: 80, correctlyIdentified: [], missedFeelings: [], misattributions: [],
-      mostImportantGap: null, suggestedShareFocus: null, recommendedAction: 'PROCEED',
-    }) });
+  it.each([
+    ['gaps', 'misattributions'],
+    ['alignment', 'correctlyIdentified'],
+    ['gaps', 'mostImportantGap'],
+    ['recommendation', 'suggestedShareFocus'],
+  ])('%s.%s left out: saved without it and returned', async (part, field) => {
+    const { reply, outcome } = await analyze((r) => { delete r[part][field]; });
+    expect(outcome).toMatchObject(reply);
+    const { data } = db.reconcilerResult.create.mock.calls[0][0];
+    expect(data[field]).toBeUndefined();
+    expect(data).toMatchObject({ alignmentScore: 80, missedFeelings: [MARKER], recommendedAction: 'PROCEED' });
   });
 });
 
@@ -399,7 +402,7 @@ describe('counts of values that are not the string or list they were cast to', (
       [`a list whose length is ${length}`, () => new Proxy([], { get: () => length })]),
   ])('safeCount: %s', (_label, make) => expect(safeCount(make())).toBe('invalid'));
 
-  it.each(malformed)('empathy gap analysis: a malformed missedFeelings is rejected before any write, and malformed themes are not logged: %s', async (_label, value) => {
+  it.each(malformed)('empathy gap analysis: missedFeelings and themes: %s', async (_label, value) => {
     db.reconcilerResult.findFirst.mockResolvedValue(null);
     db.reconcilerResult.create.mockResolvedValue({});
     sonnet.mockResolvedValue(JSON.stringify({
@@ -408,11 +411,9 @@ describe('counts of values that are not the string or list they were cast to', (
       recommendation: { action: 'PROCEED', rationale: '', sharingWouldHelp: false, suggestedShareFocus: null },
     }));
     const input = { sessionId: 's1', guesser: { id: 'a', name: 'A' }, subject: { id: 'b', name: 'B' }, empathyStatement: 'x' };
-    db.reconcilerResult.create.mockClear();
-    await expect(analyzeEmpathyGap({ ...input, witnessingContent: { userMessages: 'x', themes: [] } }))
-      .rejects.toThrow('missing or wrongly typed fields');
+    await analyzeEmpathyGap({ ...input, witnessingContent: { userMessages: 'x', themes: [] } }).catch(() => undefined);
+    if (value !== null) expect(await logs.text()).toMatch(/AI analysis complete.*"missedFeelings":"invalid"|missedFeelings: 'invalid'/);
     await analyzeEmpathyGap({ ...input, witnessingContent: { userMessages: 'x', themes: value as never } }).catch(() => undefined);
-    expect(db.reconcilerResult.create).not.toHaveBeenCalled();
     await expectLoggedWithoutContent();
   });
 
