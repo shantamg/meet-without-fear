@@ -212,7 +212,7 @@ status: living
 - Global fallback: 100 req/min; skipped during E2E tests (non-production only)
 
 **AI Safety Gates:**
-- Backend: Three service-level circuit breakers (`bedrockCircuitBreaker`, `embeddingCircuitBreaker`, `ablyCircuitBreaker`) with states CLOSED/OPEN/HALF_OPEN prevent cascading failures; stage validators check user progress before AI prompts; crisis detector (`backend/src/services/crisis-detector.ts`) provides pattern-based safety net for suicide/self-harm, domestic violence, imminent danger, and child abuse; input sanitizer (`backend/src/services/input-sanitizer.ts`) wraps user input in XML delimiters to defend against prompt injection
+- Backend: Three service-level circuit breakers (`bedrockCircuitBreaker`, `embeddingCircuitBreaker`, `ablyCircuitBreaker`) with states CLOSED/OPEN/HALF_OPEN prevent cascading failures; stage validators check user progress before AI prompts; crisis detector (`backend/src/services/crisis-detector.ts`) screens the person's message on every path that answers it with a model reply (chat stream and dispatched replies, Inner Thoughts, Stage 4 side chat, the coaching and refinement chats, needs edit requests, the reply after sharing context) for suicide/self-harm, domestic violence, imminent danger, and child abuse, and puts crisis resources in the model's input (it logs level, category and length, never the text, and alerts nobody); input sanitizer (`backend/src/services/input-sanitizer.ts`) wraps user input in XML delimiters to defend against prompt injection
 - Mobile: UI gates prevent advancing stages until requirements met (compact signed, invitation confirmed, etc.)
 
 ---

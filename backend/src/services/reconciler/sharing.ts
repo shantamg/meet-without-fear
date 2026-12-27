@@ -10,6 +10,7 @@ import { logger } from '../../lib/logger';
 import { EmpathyStatus, MessageRole } from '@meet-without-fear/shared';
 import type { Prisma } from '@prisma/client';
 import { getSonnetResponse } from '../../lib/bedrock';
+import { detectCrisis, withCrisisResources } from '../crisis-detector';
 import { canTransition, transition } from '../empathy-state-machine';
 import {
   buildShareOfferPrompt,
@@ -242,7 +243,9 @@ export async function generatePostShareContinuation(
   };
 
   // Get the stage-appropriate prompt with post-share context injected
-  const systemPrompt = buildStagePrompt(currentStage, promptContext);
+  const { staticBlock, dynamicBlock } = buildStagePrompt(currentStage, promptContext);
+  // The shared text reaches the model through the dynamic block, so the resources go there too.
+  const systemPrompt = { staticBlock, dynamicBlock: withCrisisResources(dynamicBlock, detectCrisis(sharedContent)) };
 
   // Call Sonnet with conversation history
   const response = await getSonnetResponse({

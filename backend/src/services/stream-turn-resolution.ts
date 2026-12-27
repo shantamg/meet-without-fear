@@ -21,6 +21,7 @@ import { logger } from '../lib/logger';
 import { parseMicroTagResponse } from '../utils/micro-tag-parser';
 import { scrubVisibleAIText } from '../utils/visible-text';
 import { handleDispatch, type DispatchContext } from './dispatch-handler';
+import type { CrisisDetectionResult } from './crisis-detector';
 import type { SessionStateToolInput } from './stage-tools';
 import type { CapturedHiddenTags } from './stream-tag-sanitizer';
 
@@ -39,6 +40,8 @@ export interface StreamTurnResolutionParams {
   isInvitationPhase: boolean;
   /** The user's message content for this turn. */
   content: string;
+  /** Crisis check of `content`, passed on to a dispatched reply. */
+  crisis: CrisisDetectionResult;
   /** Chronological recent history, used to build the dispatch context. */
   history: Array<{ role: string; content: string }>;
   userName: string;
@@ -71,6 +74,7 @@ export async function resolveStreamTurn(
     currentStage,
     isInvitationPhase,
     content,
+    crisis,
     history,
     userName,
     partnerName,
@@ -193,6 +197,7 @@ export async function resolveStreamTurn(
       currentStage,
       invitationSent: session.status !== 'CREATED', // INVITED or ACTIVE means sent
       partnerJoined: session.status === 'ACTIVE',
+      crisis,
     };
 
     const dispatchedResponse = await handleDispatch(dispatchTag, dispatchContext);

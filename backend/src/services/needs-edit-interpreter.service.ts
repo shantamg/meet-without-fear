@@ -6,6 +6,7 @@ import {
 } from '@meet-without-fear/shared';
 import { getModelCompletion } from '../lib/bedrock';
 import { prisma } from '../lib/prisma';
+import { withCrisisResources, type CrisisDetectionResult } from './crisis-detector';
 import { extractJsonFromResponse } from '../utils/json-extractor';
 import { previewNeedEditOperations } from './needs-edit-applier.service';
 
@@ -107,7 +108,9 @@ function normalizeOperations(value: unknown): NeedEditOperation[] {
 export async function interpretNeedEditRequest(
   sessionId: string,
   userId: string,
-  request: InterpretNeedEditRequest
+  request: InterpretNeedEditRequest,
+  /** Crisis check of the person's own words; absent when the chat stream calls this to parse its own reply. */
+  crisis?: CrisisDetectionResult
 ): Promise<InterpretNeedEditResponse> {
   const vessel = await getOrCreateUserVessel(sessionId, userId);
   const needs = (await prisma.identifiedNeed.findMany({
@@ -141,12 +144,13 @@ Numbered needs refer to the displayed list and targets refer to the original lis
     ?.map((turn) => `User: ${turn.request}\nAssistant: ${turn.clarification ?? turn.plan?.summary ?? ''}`)
     .join('\n\n');
 
+  const editPrompt = `Current needs:\n${numberedNeeds(needs) || '(none)'}\n\nTarget need ID: ${request.targetNeedId ?? '(none)'}\n\nPrior edit conversation:\n${history || '(none)'}\n\nRequest:\n${request.request}`;
   const response = await getModelCompletion('haiku', {
     systemPrompt,
     messages: [
       {
         role: 'user',
-        content: `Current needs:\n${numberedNeeds(needs) || '(none)'}\n\nTarget need ID: ${request.targetNeedId ?? '(none)'}\n\nPrior edit conversation:\n${history || '(none)'}\n\nRequest:\n${request.request}`,
+        content: crisis ? withCrisisResources(editPrompt, crisis) : editPrompt,
       },
     ],
     maxTokens: 1000,

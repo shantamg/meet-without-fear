@@ -45,6 +45,7 @@ import { updateContext } from '../lib/request-context';
 import { routeModel, scoreAmbiguity } from '../services/model-router';
 import { transition } from '../services/empathy-state-machine';
 import { cleanVisibleAIText } from '../utils/visible-text';
+import { detectCrisis, withCrisisResources } from '../services/crisis-detector';
 
 // ============================================================================
 // Types
@@ -1588,6 +1589,7 @@ Respond in JSON format:
     });
 
     // Build message history for context continuity
+    const crisis = detectCrisis(message);
     const messages: Array<{ role: 'user' | 'assistant'; content: string }> = [];
     if (isRefinement) {
       for (const entry of history) {
@@ -1596,9 +1598,9 @@ Respond in JSON format:
           content: entry.content,
         });
       }
-      messages.push({ role: 'user', content: message });
+      messages.push({ role: 'user', content: withCrisisResources(message, crisis) });
     } else {
-      messages.push({ role: 'user', content: 'Help me refine this.' });
+      messages.push({ role: 'user', content: withCrisisResources('Help me refine this.', crisis) });
     }
 
     const aiResponse = await getModelCompletion(routingDecision.model, {
@@ -1966,7 +1968,7 @@ When they seem ready to revise their statement, propose a revision in JSON forma
 
     const aiResponse = await getSonnetResponse({
       systemPrompt,
-      messages: [{ role: 'user', content: message }],
+      messages: [{ role: 'user', content: withCrisisResources(message, detectCrisis(message)) }],
       maxTokens: 1024,
       sessionId,
       operation: 'empathy-refinement',

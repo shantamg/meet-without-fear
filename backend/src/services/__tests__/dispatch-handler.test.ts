@@ -20,6 +20,7 @@ describe('dispatch-handler', () => {
     partnerName: 'Partner',
     sessionId: 'test-session-123',
     turnId: 'test-turn-123',
+    crisis: { detected: false, severity: 'none', categories: [] },
   };
 
   describe('handleDispatch', () => {

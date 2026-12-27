@@ -35,6 +35,7 @@ import { notifyPartner } from '../services/realtime';
 import { routeModel, scoreAmbiguity } from '../services/model-router';
 import { suggestSendableRewrite } from '../services/attacking-language';
 import { getModelCompletion, BrainActivityCallType } from '../lib/bedrock';
+import { detectCrisis, withCrisisResources } from '../services/crisis-detector';
 
 // ============================================================================
 // Helpers
@@ -802,9 +803,15 @@ WHEN NOT PROVIDING A REVISED VERSION:
 
     const turnId = `${sessionId}-refinement-${Date.now()}`;
 
+    // The client resends the whole history; only the newest message is this turn's.
+    const latest = messages[messages.length - 1];
+    const messagesForLLM = latest?.role === 'user'
+      ? [...messages.slice(0, -1), { ...latest, content: withCrisisResources(latest.content, detectCrisis(latest.content)) }]
+      : messages;
+
     const aiResponse = await getModelCompletion('haiku', {
       systemPrompt,
-      messages: messages.length > 0 ? messages : [{ role: 'user', content: 'Help me refine what to share.' }],
+      messages: messagesForLLM.length > 0 ? messagesForLLM : [{ role: 'user', content: 'Help me refine what to share.' }],
       maxTokens: 512,
       sessionId,
       turnId,

@@ -58,6 +58,7 @@ import { detectMemoryIntent } from '../services/memory-detector';
 import type { MemorySuggestion } from '@meet-without-fear/shared';
 import { updateContext } from '../lib/request-context';
 import { retrieveContext, formatRetrievedContext } from '../services/context-retriever';
+import { detectCrisis, withCrisisResources } from '../services/crisis-detector';
 
 // ============================================================================
 // Helper Functions
@@ -417,7 +418,8 @@ export const createInnerWorkSession = asyncHandler(
       }
 
       // Inject context if found
-      let messagesForLLM = [{ role: 'user' as const, content: initialMessage }];
+      const crisis = detectCrisis(initialMessage);
+      let messagesForLLM = [{ role: 'user' as const, content: withCrisisResources(initialMessage, crisis) }];
 
       if (retrievedContext && retrievedContext.relevantFromOtherSessions.length > 0) {
         const formattedContext = formatRetrievedContext({
@@ -430,7 +432,7 @@ export const createInnerWorkSession = asyncHandler(
           logger.info(`[Inner Work] Injecting ${retrievedContext.relevantFromOtherSessions.length} retrieved messages into initial context`);
           messagesForLLM = [{
             role: 'user' as const,
-            content: `[Retrieved context:\n${formattedContext}]\n\n${initialMessage}`
+            content: withCrisisResources(`[Retrieved context:\n${formattedContext}]\n\n${initialMessage}`, crisis)
           }];
         }
       }
@@ -817,9 +819,8 @@ export const sendInnerWorkMessage = asyncHandler(
       }
     }
 
-    let messagesForLLM = contextPrefix
-      ? [...history, { role: 'user' as const, content: `${contextPrefix}${content}` }]
-      : [...history, { role: 'user' as const, content }];
+    const userTurn = withCrisisResources(`${contextPrefix}${content}`, detectCrisis(content));
+    const messagesForLLM = [...history, { role: 'user' as const, content: userTurn }];
     // Update request context so all downstream code can access this turnId
     updateContext({ turnId, sessionId, userId: user.id });
 

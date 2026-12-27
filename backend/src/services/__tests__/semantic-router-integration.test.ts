@@ -28,6 +28,7 @@ const mockDispatchContext: DispatchContext = {
   userName: 'Test User',
   sessionId: 'test-session',
   turnId: 'test-turn',
+  crisis: { detected: false, severity: 'none', categories: [] },
 };
 
 describe('Semantic Router Integration', () => {

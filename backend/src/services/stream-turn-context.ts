@@ -27,6 +27,7 @@ import { getStage4State as buildStage4State, Stage4StateNotFoundError } from './
 import { CONTEXT_WINDOW, trimConversationHistory } from '../utils/token-budget';
 import { estimateContextSizes, recordContextSizes } from './llm-telemetry';
 import { updateContext } from '../lib/request-context';
+import { withCrisisResources, type CrisisDetectionResult } from './crisis-detector';
 import type { RefiningNeedContext } from './stream-turn-actions';
 
 // ============================================================================
@@ -306,6 +307,8 @@ export interface StreamTurnContextParams {
   session: { status: string; topicFrame: string | null; topicFrameConfirmedAt: Date | null };
   currentStage: number;
   refiningNeedContext: RefiningNeedContext | null;
+  /** Crisis check of the user's message for this turn. */
+  crisis: CrisisDetectionResult;
 }
 
 export interface StreamTurnContext {
@@ -328,7 +331,7 @@ export interface StreamTurnContext {
 export async function assembleStreamTurnContext(
   params: StreamTurnContextParams
 ): Promise<StreamTurnContext> {
-  const { requestId, sessionId, user, session, currentStage, refiningNeedContext } = params;
+  const { requestId, sessionId, user, session, currentStage, refiningNeedContext, crisis } = params;
 
   // ===========================================================================
   // Get conversation history for context (summary-aware)
@@ -605,11 +608,12 @@ export async function assembleStreamTurnContext(
   }, { isInvitationPhase });
 
   // Format context bundle and inject into last user message (includes notable facts)
-  const formattedContext = formatContextForPrompt(contextBundle, {
+  const bundleContext = formatContextForPrompt(contextBundle, {
     sharedContentHistory,
     milestoneContext,
   });
-  logger.info(`[sendMessageStream:${requestId}] Formatted context: ${formattedContext.length} chars`);
+  logger.info(`[sendMessageStream:${requestId}] Formatted context: ${bundleContext.length} chars`);
+  const formattedContext = withCrisisResources(bundleContext, crisis);
 
   // Filter out empty messages to prevent Bedrock ValidationException
   const validHistory = history.filter((m) => m.content && m.content.trim().length > 0);
@@ -644,7 +648,7 @@ export async function assembleStreamTurnContext(
 
   recordContextSizes(turnId, estimateContextSizes({
     pinned: `${prompt.staticBlock}\n\n${prompt.dynamicBlock}`,
-    summary: formattedContext,
+    summary: bundleContext,
     recentMessages: trimmedHistory,
     rag: '',
   }));

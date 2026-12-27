@@ -150,7 +150,7 @@ export function detectCrisis(message: string): CrisisDetectionResult {
     const logData = {
       severity: highestSeverity,
       categories,
-      messagePreview: message.substring(0, 100),
+      messageLength: message.length,
     };
 
     switch (highestSeverity) {
@@ -174,4 +174,13 @@ export function detectCrisis(message: string): CrisisDetectionResult {
     categories,
     resourceMessage: includeResources ? CRISIS_RESOURCE_MESSAGE : undefined,
   };
+}
+
+/**
+ * The text for the model with the crisis resources in front of it when the
+ * check asks for them (urgent or emergency), else the text unchanged.
+ */
+export function withCrisisResources(text: string, crisis: CrisisDetectionResult): string {
+  if (!crisis.resourceMessage) return text;
+  return `[SAFETY ALERT: Crisis signals detected in this message. Include the following resources naturally in your response.]\n${crisis.resourceMessage}\n\n${text}`;
 }

@@ -21,6 +21,7 @@ import { successResponse, errorResponse } from '../utils/response';
 import { getPartnerUserId } from '../utils/session';
 import { captureProposedNeedsForUser, toIdentifiedNeedDTO, withNeedReframingWarning } from '../services/needs';
 import { interpretNeedEditRequest } from '../services/needs-edit-interpreter.service';
+import { detectCrisis } from '../services/crisis-detector';
 import {
   applyNeedEdits,
   deleteNeed,
@@ -1223,7 +1224,7 @@ export async function interpretNeedEdit(req: Request, res: Response): Promise<vo
       request,
       targetNeedId,
       conversationHistory: Array.isArray(conversationHistory) ? conversationHistory as any : undefined,
-    });
+    }, detectCrisis(request));
     successResponse(res, result);
   } catch (error) {
     if (needEditErrorResponse(res, error)) return;

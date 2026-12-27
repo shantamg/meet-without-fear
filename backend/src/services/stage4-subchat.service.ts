@@ -33,6 +33,7 @@ import {
 import { prisma } from '../lib/prisma';
 import { logger } from '../lib/logger';
 import { getCompletion } from '../lib/bedrock';
+import { detectCrisis, withCrisisResources } from './crisis-detector';
 import {
   needsBrainstormPersona,
   noOverlapPersona,
@@ -398,7 +399,7 @@ export async function appendUserMessageAndRespond(
       role: (m.role === PrismaMessageRole.AI ? 'assistant' : 'user') as 'user' | 'assistant',
       content: m.content,
     })),
-    { role: 'user' as const, content: input.content },
+    { role: 'user' as const, content: withCrisisResources(input.content, detectCrisis(input.content)) },
   ];
 
   let aiText: string | null = null;

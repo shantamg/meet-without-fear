@@ -12,6 +12,7 @@ import { Prisma } from '@prisma/client';
 import { logger } from '../lib/logger';
 import { prisma } from '../lib/prisma';
 import { getSonnetResponse, BrainActivityCallType } from '../lib/bedrock';
+import { detectCrisis } from '../services/crisis-detector';
 import { buildInitialMessagePrompt, buildStagePromptString } from '../services/stage-prompts';
 import { parseMicroTagResponse } from '../utils/micro-tag-parser';
 import { type SessionStateToolInput } from '../services/stage-tools';
@@ -1093,7 +1094,12 @@ export async function sendMessageStream(req: Request, res: Response): Promise<vo
       },
     });
 
-    const stage3Gate = await resolveStage3GateTurn({ sessionId, userId: user.id, currentStage, content });
+    const crisis = detectCrisis(content);
+
+    // The gate reply is canned, so a message that needs the crisis resources goes to the model instead.
+    const stage3Gate = crisis.resourceMessage
+      ? null
+      : await resolveStage3GateTurn({ sessionId, userId: user.id, currentStage, content });
     if (stage3Gate) {
       if (!clientDisconnected) {
         sendSSE(res, { event: 'chunk', data: { text: stage3Gate.text } });
@@ -1123,6 +1129,7 @@ export async function sendMessageStream(req: Request, res: Response): Promise<vo
       session,
       currentStage,
       refiningNeedContext,
+      crisis,
     });
 
     let accumulatedText = '';
@@ -1152,6 +1159,7 @@ export async function sendMessageStream(req: Request, res: Response): Promise<vo
         currentStage,
         isInvitationPhase,
         content,
+        crisis,
         history,
         userName,
         partnerName,

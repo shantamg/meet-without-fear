@@ -57,7 +57,7 @@ import { estimateContextSizes, finalizeTurnMetrics, recordContextSizes } from '.
 import { getFixtureResponseByIndex } from '../lib/e2e-fixtures';
 import { getE2EFixtureId } from '../lib/request-context';
 import type { TraceStep, TurnTrace } from '../types/turn-trace';
-import { detectCrisis } from './crisis-detector';
+import { detectCrisis, withCrisisResources } from './crisis-detector';
 // publishUserEvent and memoryService imports removed - handled in partner-session-classifier.ts
 
 // ============================================================================
@@ -421,9 +421,7 @@ export async function orchestrateResponse(
   }
 
   // Inject crisis resources if safety signal detected
-  if (crisisResult.resourceMessage) {
-    fullContext = `[SAFETY ALERT: Crisis signals detected in this message. Include the following resources naturally in your response.]\n${crisisResult.resourceMessage}\n\n${fullContext}`;
-  }
+  fullContext = withCrisisResources(fullContext, crisisResult);
 
   // Apply token budget management to avoid exceeding context limits
   const tokenBudgetStart = Date.now();
@@ -623,6 +621,7 @@ Write only the user-facing conversational response. Do not include tool JSON, XM
           partnerName: context.partnerName,
           sessionId: context.sessionId,
           turnId: context.turnId,
+          crisis: crisisResult,
         };
 
         const dispatchStart = Date.now();

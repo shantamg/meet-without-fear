@@ -9,6 +9,7 @@
 
 import { logger } from '../lib/logger';
 import { getSonnetResponse, BrainActivityCallType } from '../lib/bedrock';
+import { withCrisisResources, type CrisisDetectionResult } from './crisis-detector';
 
 export type DispatchTag =
   | 'EXPLAIN_PROCESS'
@@ -35,6 +36,8 @@ export interface DispatchContext {
   invitationSent?: boolean;
   /** Whether the partner has joined the session */
   partnerJoined?: boolean;
+  /** Crisis check of userMessage. The dispatched reply replaces the one that carried the resources. */
+  crisis: CrisisDetectionResult;
 }
 
 /**
@@ -140,13 +143,13 @@ Could you try again with a little more concrete context and less shorthand? For 
  * Handle process explanation with full AI conversation capability.
  */
 async function handleProcessExplanation(context: DispatchContext): Promise<string> {
-  const { userMessage, conversationHistory, sessionId, turnId } = context;
+  const { userMessage, conversationHistory, sessionId, turnId, crisis } = context;
 
   try {
     // Build messages for the AI - include recent conversation for context
     const messages = [
       ...conversationHistory.slice(-6), // Last few exchanges for context
-      { role: 'user' as const, content: userMessage },
+      { role: 'user' as const, content: withCrisisResources(userMessage, crisis) },
     ];
 
     const response = await getSonnetResponse({
@@ -233,12 +236,12 @@ STYLE:
  * Handle empathy purpose explanation with full AI conversation capability.
  */
 async function handleEmpathyPurposeExplanation(context: DispatchContext): Promise<string> {
-  const { userMessage, conversationHistory, sessionId, turnId } = context;
+  const { userMessage, conversationHistory, sessionId, turnId, crisis } = context;
 
   try {
     const messages = [
       ...conversationHistory.slice(-6),
-      { role: 'user' as const, content: userMessage },
+      { role: 'user' as const, content: withCrisisResources(userMessage, crisis) },
     ];
 
     const response = await getSonnetResponse({
