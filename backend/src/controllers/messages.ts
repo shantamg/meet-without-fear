@@ -1094,12 +1094,7 @@ export async function sendMessageStream(req: Request, res: Response): Promise<vo
       },
     });
 
-    const crisis = detectCrisis(content);
-
-    // The gate reply is canned, so a message that needs the crisis resources goes to the model instead.
-    const stage3Gate = crisis.resourceMessage
-      ? null
-      : await resolveStage3GateTurn({ sessionId, userId: user.id, currentStage, content });
+    const stage3Gate = await resolveStage3GateTurn({ sessionId, userId: user.id, currentStage, content });
     if (stage3Gate) {
       if (!clientDisconnected) {
         sendSSE(res, { event: 'chunk', data: { text: stage3Gate.text } });
@@ -1112,6 +1107,7 @@ export async function sendMessageStream(req: Request, res: Response): Promise<vo
       return;
     }
 
+    const crisis = detectCrisis(content);
     const {
       history,
       userTurnCount,
@@ -1129,6 +1125,7 @@ export async function sendMessageStream(req: Request, res: Response): Promise<vo
       session,
       currentStage,
       refiningNeedContext,
+      userMessageId: userMessage.id,
       crisis,
     });
 

@@ -1,6 +1,7 @@
 /**
- * Every path where a person's own words get an AI reply screens those words with
- * the crisis detector and puts the crisis resources in front of the model.
+ * The paths listed in PATHS answer a person's new words with a model reply. Each
+ * screens those words with the crisis detector and puts the crisis resources in
+ * front of the model.
  *
  * Each path is driven through its real controller (or service) down to the mocked
  * model client, and the assertions read the arguments that client received.
@@ -64,13 +65,14 @@ import { prisma } from '../lib/prisma';
 import * as bedrock from '../lib/bedrock';
 import { logger } from '../lib/logger';
 import { retrieveContext } from '../services/context-retriever';
+import { createGratitude } from '../controllers/gratitude';
 import { sendMessageStream } from '../controllers/messages';
 import { createInnerWorkSession, sendInnerWorkMessage } from '../controllers/inner-work';
 import { refineEmpathy, refineValidationFeedback } from '../controllers/stage2';
 import { interpretNeedEdit } from '../controllers/stage3';
-import { refinementChatMessageHandler } from '../controllers/reconciler';
+import { refinementChatMessageHandler, refinementFinalizeHandler } from '../controllers/reconciler';
 import { appendUserMessageAndRespond } from '../services/stage4-subchat.service';
-import { generatePostShareContinuation } from '../services/reconciler/sharing';
+import { generatePostShareContinuation, respondToShareSuggestion } from '../services/reconciler/sharing';
 
 const RESOURCES = [
   '[SAFETY ALERT: Crisis signals detected in this message. Include the following resources naturally in your response.]',
@@ -131,17 +133,25 @@ function modelCalls(): ModelCall[] {
     ...mock(bedrock.getSonnetResponse).mock.calls.map((c) => c[0]),
     ...mock(bedrock.getCompletion).mock.calls.map((c) => c[0]),
     ...mock(bedrock.getModelCompletion).mock.calls.map((c) => c[1]),
+    ...mock(bedrock.getHaikuJson).mock.calls.map((c) => c[0]),
   ];
 }
 const lastContent = (call: ModelCall) => call.messages[call.messages.length - 1].content;
 
-async function streamTurn(content: string, stage = 1, streamed = 'I hear you.') {
+type Row = { id: string; role: string; content: string };
+
+/** prisma.message.create gives every row the id 'msg', so that is the admitted message. */
+async function streamTurn(
+  content: string,
+  stage = 1,
+  streamed = 'I hear you.',
+  history: Row[] = [{ id: 'msg', role: 'USER', content }]
+) {
   mock(prisma.session.findFirst).mockResolvedValue({ id: 'session-1', status: 'ACTIVE' });
   mock(prisma.stageProgress.findFirst).mockResolvedValue({ id: 'p', stage, status: 'IN_PROGRESS' });
   mock(prisma.stageProgress.findUnique).mockResolvedValue({ id: 'p', stage, gatesSatisfied: {} });
-  mock(prisma.message.findMany).mockResolvedValue([
-    { id: 'm1', role: 'USER', content, timestamp: new Date(), stage },
-  ]);
+  // The query is newest first.
+  mock(prisma.message.findMany).mockResolvedValue([...history].reverse());
   mock(bedrock.getSonnetStreamingResponse).mockImplementation(async function* () {
     yield { type: 'text', text: streamed };
     yield { type: 'done' };
@@ -200,7 +210,6 @@ const PATHS: Path[] = [
     run: (m) => streamTurn(m),
     calls: 2,
     neutral: (m) => `Context:\nBUNDLE\n\nUser message: ${m}`,
-    crisis: (m) => `Context:\n${RESOURCES}BUNDLE\n\nUser message: ${m}`,
   },
   { name: 'Inner Thoughts start', run: innerStart(false, 0), calls: 1, neutral: (m) => m },
   {
@@ -278,11 +287,21 @@ const PATHS: Path[] = [
       `Current needs:\n[1] (need-1) I need rest\n\nTarget need ID: (none)\n\nPrior edit conversation:\n(none)\n\nRequest:\n${m}`,
   },
   {
+    name: 'gratitude entry',
+    run: (content) => {
+      mock(prisma.gratitudeEntry.create).mockImplementation(async ({ data }: any) => ({ id: 'g', createdAt: new Date(), ...data }));
+      return runHandler(createGratitude, { content });
+    },
+    calls: 1,
+    neutral: (m) => m,
+  },
+  {
     name: 'reply after sharing context (outside Stage 2)',
     run: (shared) => {
       mock(prisma.stageProgress.findFirst).mockResolvedValue({ stage: 3 });
       mock(prisma.message.findMany).mockResolvedValue([{ role: 'USER', content: 'earlier' }]);
-      return generatePostShareContinuation('session-1', user.id, 'Ann', 'Bo', shared);
+      const args = ['session-1', user.id, 'Ann', 'Bo', shared, shared] as unknown as Parameters<typeof generatePostShareContinuation>;
+      return generatePostShareContinuation(...args);
     },
     calls: 1,
     neutral: () => 'earlier',
@@ -293,7 +312,7 @@ const PATHS: Path[] = [
 
 const LOG_METHODS = ['debug', 'info', 'warn', 'error'] as const;
 
-describe('crisis screening on every reply path', () => {
+describe('crisis screening on the listed reply paths', () => {
   let logSpies: jest.SpyInstance[];
 
   /** Every argument given to the logger, including ones Winston would drop. */
@@ -372,18 +391,150 @@ describe('crisis screening on every reply path', () => {
       expect(lastContent(mock(bedrock.getSonnetResponse).mock.calls[0][0])).toBe(NEUTRAL);
     });
 
-    it('sends a crisis message to the model instead of the canned Stage 3 gate reply', async () => {
-      await streamTurn("I'm ready to see the needs list but I don't feel safe at home", 3);
-
-      expect(modelCalls()).toHaveLength(2);
-      for (const call of modelCalls()) expect(lastContent(call)).toContain(RESOURCES);
-    });
-
-    it('keeps the canned Stage 3 gate reply for a neutral message', async () => {
-      const res = await streamTurn("I'm ready to see the needs list", 3);
+    it.each([
+      ['neutral', "I'm ready to see the needs list"],
+      ['crisis', "I'm ready to see the needs list but I don't feel safe at home"],
+    ])('keeps the immediate Stage 3 gate reply for a %s message', async (_kind, message) => {
+      const res = await streamTurn(message, 3);
 
       expect(modelCalls()).toHaveLength(0);
       expect(res.write.mock.calls.flat().join('')).toContain("Let's first put words to what matters most");
+      expect(mock(prisma.message.create).mock.calls.map(([{ data }]) => data.role)).toEqual(['USER', 'AI']);
+    });
+  });
+
+  describe('the stream applies the resources to the admitted message only', () => {
+    const message = CRISIS_MESSAGES[0][1];
+    const own = { id: 'msg', role: 'USER', content: message };
+
+    it('when an AI row landed after it', async () => {
+      await streamTurn(message, 1, 'ok', [own, { id: 'ai', role: 'AI', content: 'late reply' }]);
+
+      expect(modelCalls()).toHaveLength(2);
+      for (const call of modelCalls()) {
+        expect(call.messages.map((m) => m.content)).toEqual([`${RESOURCES}${message}`, 'late reply']);
+      }
+    });
+
+    it('when a concurrent message of theirs landed after it', async () => {
+      await streamTurn(message, 1, 'ok', [own, { id: 'other', role: 'USER', content: NEUTRAL }]);
+
+      expect(modelCalls()).toHaveLength(2);
+      for (const call of modelCalls()) {
+        expect(call.messages.map((m) => m.content)).toEqual([
+          `${RESOURCES}${message}`,
+          `Context:\nBUNDLE\n\nUser message: ${NEUTRAL}`,
+        ]);
+      }
+    });
+
+    it('and gives a neutral turn nothing when a concurrent crisis message landed after it', async () => {
+      await streamTurn(NEUTRAL, 1, 'ok', [
+        { id: 'msg', role: 'USER', content: NEUTRAL },
+        { ...own, id: 'other' },
+      ]);
+
+      for (const call of modelCalls()) {
+        expect(call.messages.map((m) => m.content)).toEqual([NEUTRAL, `Context:\nBUNDLE\n\nUser message: ${message}`]);
+      }
+    });
+  });
+
+  describe("only the person's own words are screened", () => {
+    const CRISIS = CRISIS_MESSAGES[0][1];
+
+    /** The model call that writes the private reply after a share. */
+    const replyCall = () =>
+      modelCalls().find((call) => call.operation === 'reconciler-post-share-continuation')!;
+
+    function shareOffer(suggestedContent: string, rewrite: string) {
+      mock(prisma.session.findFirst).mockResolvedValue({ id: 'session-1', status: 'ACTIVE' });
+      mock(prisma.stageProgress.findFirst).mockResolvedValue({ stage: 3 });
+      mock(prisma.message.count).mockResolvedValue(0);
+      mock(prisma.reconcilerShareOffer.findFirst).mockResolvedValue({
+        id: 'offer-1', status: 'OFFERED', suggestedContent,
+        result: { guesserId: 'user-2', guesserName: 'Bo', subjectName: 'Ann', missedFeelings: [], gapSummary: 'G' },
+      });
+      mock(prisma.reconcilerShareOffer.updateMany).mockResolvedValue({ count: 1 });
+      mock(bedrock.getSonnetResponse).mockResolvedValue(JSON.stringify({ refinedContent: rewrite, response: 'ok' }));
+    }
+
+    it.each(CRISIS_MESSAGES)('a %s refine request reaches the private reply but not the text for the partner', async (_category, message) => {
+      shareOffer('Suggested', 'Calm rewrite');
+      const result = await respondToShareSuggestion('session-1', user.id, { action: 'refine', refinedContent: message });
+
+      expect(result.sharedContent).toBe('Calm rewrite');
+      expect(replyCall().systemPrompt).toEqual({ staticBlock: 'STATIC', dynamicBlock: `${RESOURCES}DYNAMIC` });
+      const rewriteCall = modelCalls().find((call) => call.operation === 'reconciler-refine-suggestion')!;
+      expect(JSON.stringify(rewriteCall)).not.toContain('SAFETY ALERT');
+      expect(crisisLogs()).toHaveLength(1);
+    });
+
+    it('an AI rewrite of a neutral request is not screened', async () => {
+      shareOffer('Suggested', CRISIS);
+      await respondToShareSuggestion('session-1', user.id, { action: 'refine', refinedContent: NEUTRAL });
+
+      expect(replyCall().systemPrompt).toEqual({ staticBlock: 'STATIC', dynamicBlock: 'DYNAMIC' });
+      expect(crisisLogs()).toHaveLength(0);
+    });
+
+    it('an accepted AI suggestion is not screened', async () => {
+      shareOffer(CRISIS, 'unused');
+      await respondToShareSuggestion('session-1', user.id, { action: 'accept' });
+
+      expect(replyCall().systemPrompt).toEqual({ staticBlock: 'STATIC', dynamicBlock: 'DYNAMIC' });
+      expect(crisisLogs()).toHaveLength(0);
+    });
+
+    it('finalized text, which may be an AI draft, is not screened', async () => {
+      shareOffer('Suggested', 'unused');
+      await refinementFinalizeHandler(request({ offerId: 'offer-1', content: CRISIS }), response());
+
+      expect(replyCall().systemPrompt).toEqual({ staticBlock: 'STATIC', dynamicBlock: 'DYNAMIC' });
+      expect(crisisLogs()).toHaveLength(0);
+    });
+
+    // The first coaching message as mobile's buildValidationFeedbackRefinementPayload writes it.
+    const coachMessage = (partner: string, own: string) =>
+      `Partner empathy statement:\n"${partner}"\n\nWhat feels off:\n"${own}"\n\nHelp me turn this into feedback I can send.`;
+
+    it.each([
+      ['the partner', coachMessage(CRISIS, NEUTRAL), ''],
+      ['the person', coachMessage(NEUTRAL, CRISIS), RESOURCES],
+    ])('the feedback coach reacts to a signal from %s accordingly', async (_who, message, prefix) => {
+      await refineValidationFeedback(request({ message }), response());
+
+      expect(modelCalls().map(lastContent)).toEqual([`${prefix}Help me refine this.`]);
+    });
+  });
+
+  describe('a failing check never breaks the turn', () => {
+    const message = CRISIS_MESSAGES[0][1];
+
+    it.each(PATHS)('$name', async (path) => {
+      const test = RegExp.prototype.test;
+      jest.spyOn(RegExp.prototype, 'test').mockImplementation(function (this: RegExp, text: string) {
+        if (this.source.includes('kill\\s+myself')) throw new Error(`broken on ${text}`);
+        return test.call(this, text);
+      });
+      await path.run(message);
+
+      expect(modelCalls().map(lastContent)).toEqual(Array(path.calls).fill(path.neutral(message)));
+      expect(crisisLogs()).toEqual([['[Crisis Detector] Check failed']]);
+      expect(logged()).not.toContain('quokka');
+    });
+
+    it('not even when the logger is what fails', async () => {
+      for (const spy of logSpies) {
+        spy.mockImplementation((line: unknown) => {
+          if (String(line).startsWith('[Crisis Detector]')) throw new Error('log sink down');
+          return logger;
+        });
+      }
+      const res = await streamTurn(message);
+
+      expect(modelCalls()).toHaveLength(2);
+      expect(res.write.mock.calls.flat().join('')).toContain('event: complete');
     });
   });
 

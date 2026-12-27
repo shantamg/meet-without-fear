@@ -307,7 +307,9 @@ export interface StreamTurnContextParams {
   session: { status: string; topicFrame: string | null; topicFrameConfirmedAt: Date | null };
   currentStage: number;
   refiningNeedContext: RefiningNeedContext | null;
-  /** Crisis check of the user's message for this turn. */
+  /** The message this turn answers. A concurrent turn can leave another row last in the history. */
+  userMessageId: string;
+  /** Crisis check of that message. */
   crisis: CrisisDetectionResult;
 }
 
@@ -331,7 +333,7 @@ export interface StreamTurnContext {
 export async function assembleStreamTurnContext(
   params: StreamTurnContextParams
 ): Promise<StreamTurnContext> {
-  const { requestId, sessionId, user, session, currentStage, refiningNeedContext, crisis } = params;
+  const { requestId, sessionId, user, session, currentStage, refiningNeedContext, userMessageId, crisis } = params;
 
   // ===========================================================================
   // Get conversation history for context (summary-aware)
@@ -608,12 +610,11 @@ export async function assembleStreamTurnContext(
   }, { isInvitationPhase });
 
   // Format context bundle and inject into last user message (includes notable facts)
-  const bundleContext = formatContextForPrompt(contextBundle, {
+  const formattedContext = formatContextForPrompt(contextBundle, {
     sharedContentHistory,
     milestoneContext,
   });
-  logger.info(`[sendMessageStream:${requestId}] Formatted context: ${bundleContext.length} chars`);
-  const formattedContext = withCrisisResources(bundleContext, crisis);
+  logger.info(`[sendMessageStream:${requestId}] Formatted context: ${formattedContext.length} chars`);
 
   // Filter out empty messages to prevent Bedrock ValidationException
   const validHistory = history.filter((m) => m.content && m.content.trim().length > 0);
@@ -624,6 +625,7 @@ export async function assembleStreamTurnContext(
   const summaryExists = Boolean(summaryBoundary);
   const { trimmed: trimmedHistory, truncated } = trimConversationHistory(
     validHistory.map((m) => ({
+      id: m.id,
       role: m.role === 'USER' ? 'user' as const : 'assistant' as const,
       content: m.content,
     })),
@@ -634,7 +636,8 @@ export async function assembleStreamTurnContext(
     logger.info(`[sendMessageStream:${requestId}] Trimmed ${truncated} old messages (summaryExists=${summaryExists})`);
   }
 
-  // Build messages with context injected into the last user message
+  // Build messages with context injected into the last user message, and the
+  // crisis resources in front of the message this turn answers
   const messagesWithContext = trimmedHistory.map((m, i) => {
     const isLastUserMessage = i === trimmedHistory.length - 1 && m.role === 'user';
     const content = isLastUserMessage && formattedContext.trim()
@@ -642,13 +645,13 @@ export async function assembleStreamTurnContext(
       : m.content;
     return {
       role: m.role,
-      content,
+      content: m.id === userMessageId ? withCrisisResources(content, crisis) : content,
     };
   });
 
   recordContextSizes(turnId, estimateContextSizes({
     pinned: `${prompt.staticBlock}\n\n${prompt.dynamicBlock}`,
-    summary: bundleContext,
+    summary: formattedContext,
     recentMessages: trimmedHistory,
     rag: '',
   }));

@@ -35,6 +35,7 @@ import {
 } from '@meet-without-fear/shared';
 import { z } from 'zod';
 import { getHaikuJson } from '../lib/bedrock';
+import { detectCrisis, withCrisisResources } from '../services/crisis-detector';
 
 // ============================================================================
 // Validation Schemas
@@ -212,7 +213,7 @@ RESPOND IN JSON:
     sentiment?: number;
   }>({
     systemPrompt: prompt,
-    messages: [{ role: 'user', content: content }],
+    messages: [{ role: 'user', content: withCrisisResources(content, detectCrisis(content)) }],
     operation: 'gratitude-response',
     sessionId: syntheticSessionId,
     turnId: syntheticTurnId,

@@ -139,7 +139,9 @@ export async function generatePostShareContinuation(
   subjectId: string,
   subjectName: string,
   partnerName: string,
-  sharedContent: string
+  sharedContent: string,
+  /** What the person wrote for this share. Omit it when the text may be AI-written. */
+  ownWords?: string
 ): Promise<string> {
   logger.info('Generating post-share continuation', { subjectId });
 
@@ -243,9 +245,11 @@ export async function generatePostShareContinuation(
   };
 
   // Get the stage-appropriate prompt with post-share context injected
-  const { staticBlock, dynamicBlock } = buildStagePrompt(currentStage, promptContext);
+  const stagePrompt = buildStagePrompt(currentStage, promptContext);
   // The shared text reaches the model through the dynamic block, so the resources go there too.
-  const systemPrompt = { staticBlock, dynamicBlock: withCrisisResources(dynamicBlock, detectCrisis(sharedContent)) };
+  const systemPrompt = ownWords
+    ? { ...stagePrompt, dynamicBlock: withCrisisResources(stagePrompt.dynamicBlock, detectCrisis(ownWords)) }
+    : stagePrompt;
 
   // Call Sonnet with conversation history
   const response = await getSonnetResponse({
@@ -930,7 +934,10 @@ export async function respondToShareSuggestion(
   // For subsequent shares, use a short static ack to avoid repetitive messages
   const subjectAckPromise = priorShareCount > 0
     ? Promise.resolve(`Thanks for sharing that additional context with ${subjectSeesGuesserName}.`)
-    : generatePostShareContinuation(sessionId, userId, subjectName, subjectSeesGuesserName, sharedContent);
+    : generatePostShareContinuation(
+        sessionId, userId, subjectName, subjectSeesGuesserName, sharedContent,
+        response.action === 'refine' ? response.refinedContent : undefined
+      );
 
   const [subjectAckMessage, reflectionMessage] = await Promise.all([
     subjectAckPromise,

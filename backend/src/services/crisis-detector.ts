@@ -128,8 +128,24 @@ const SEVERITY_RANK: Record<CrisisSeverity, number> = {
  *
  * This function is intentionally synchronous and fast — it runs at the
  * start of every message pipeline invocation.
+ *
+ * It never throws: callers have already saved the message, so a failed check
+ * must not fail the turn. An error counts as no detection.
  */
 export function detectCrisis(message: string): CrisisDetectionResult {
+  try {
+    return runCrisisCheck(message);
+  } catch {
+    try {
+      logger.error('[Crisis Detector] Check failed');
+    } catch {
+      // The logger itself may be what failed.
+    }
+    return { detected: false, severity: 'none', categories: [] };
+  }
+}
+
+function runCrisisCheck(message: string): CrisisDetectionResult {
   const matchedCategories = new Set<string>();
   let highestSeverity: CrisisSeverity = 'none';
 
