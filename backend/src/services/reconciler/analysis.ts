@@ -7,6 +7,7 @@
 
 import { prisma } from '../../lib/prisma';
 import { logger } from '../../lib/logger';
+import { knownLabel } from '../../lib/log-redaction';
 import { getSonnetResponse, getHaikuJson, BrainActivityCallType } from '../../lib/bedrock';
 import { getCurrentUserId } from '../../lib/request-context';
 import {
@@ -460,6 +461,15 @@ export function getDefaultReconcilerResult(): ReconcilerResult {
 // Core Analysis Function
 // ============================================================================
 
+/** The analysis is model output cast to a type, so each field is checked before it is logged. */
+export function outcomeForLog({ alignment, gaps, recommendation }: ReconcilerResult) {
+  return {
+    alignmentScore: typeof alignment.score === 'number' ? alignment.score : null,
+    gapSeverity: knownLabel(gaps.severity, ['none', 'minor', 'moderate', 'significant']),
+    action: knownLabel(recommendation.action, ['PROCEED', 'OFFER_OPTIONAL', 'OFFER_SHARING']),
+  };
+}
+
 /**
  * Analyze the empathy gap for one direction (guesser -> subject).
  */
@@ -533,10 +543,8 @@ export async function analyzeEmpathyGap(
   }
 
   logger.info('AI analysis complete', {
-    alignmentScore: result.alignment.score,
-    gapSeverity: result.gaps.severity,
+    ...outcomeForLog(result),
     missedFeelings: result.gaps.missedFeelings.length,
-    action: result.recommendation.action,
   });
 
   // Generate abstract guidance for refinement (doesn't expose partner's specific content)
@@ -574,9 +582,7 @@ export async function analyzeEmpathyGap(
   result.abstractGuidance = abstractGuidance;
 
   logger.info('Reconciler analysis saved', {
-    alignmentScore: result.alignment.score,
-    gapSeverity: result.gaps.severity,
-    action: result.recommendation.action,
+    ...outcomeForLog(result),
   });
 
   return result;

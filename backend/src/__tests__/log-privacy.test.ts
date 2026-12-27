@@ -11,11 +11,14 @@ jest.mock('../lib/prisma');
 jest.mock('../lib/bedrock', () => ({
   getHaikuJson: jest.fn(),
   getSonnetResponse: jest.fn(),
+  getSonnetStreamingResponse: jest.fn(),
+  getModelCompletionWithTools: jest.fn().mockResolvedValue(null),
   getEmbedding: jest.fn().mockResolvedValue(null),
   getModelCompletion: jest.fn(),
   isMockLLMEnabled: jest.fn().mockReturnValue(false),
   BrainActivityCallType: {},
 }));
+jest.mock('../services/stage4-state', () => ({ getStage4State: jest.fn() }));
 jest.mock('../services/realtime', () => ({
   publishTopicFrameUpdated: jest.fn().mockResolvedValue(undefined),
   publishSessionEvent: jest.fn().mockResolvedValue(undefined),
@@ -27,11 +30,13 @@ jest.mock('../utils/session', () => ({
   isSessionCreator: jest.fn().mockResolvedValue(true),
 }));
 
+import { z } from 'zod';
 import { prisma } from '../lib/prisma';
-import { getHaikuJson, getSonnetResponse } from '../lib/bedrock';
+import { getHaikuJson, getSonnetResponse, getSonnetStreamingResponse } from '../lib/bedrock';
 import { logger } from '../lib/logger';
 import { captureLogs } from '../testing/log-capture';
 import { confirmTopicFrame } from '../controllers/topic-frame';
+import { redactErrorText } from '../lib/log-redaction';
 import { errorHandler } from '../middleware/errors';
 import { runBackgroundClassifier } from '../services/background-classifier';
 import { detectCrisis } from '../services/crisis-detector';
@@ -46,7 +51,10 @@ import { analyzeEmpathyGap, getSonnetJson } from '../services/reconciler/analysi
 import { generatePostShareContinuation } from '../services/reconciler/sharing';
 import { validateRetrievalPlan } from '../services/retrieval-planner';
 import { StreamTagSanitizer } from '../services/stream-tag-sanitizer';
-import { persistTurnState } from '../services/stream-turn-actions';
+import { runReconcilerForDirection } from '../services/reconciler/state';
+import { getStage4State } from '../services/stage4-state';
+import { applyStage4WalkthroughAction, persistTurnState } from '../services/stream-turn-actions';
+import { runStreamTurnModel } from '../services/stream-turn-model';
 import { resolveStreamTurn } from '../services/stream-turn-resolution';
 import { detectRecurringTheme } from '../services/theme-detector';
 import { extractJsonFromResponse, extractJsonSafe } from '../utils/json-extractor';
@@ -60,6 +68,12 @@ const sonnet = getSonnetResponse as jest.Mock;
 let logs: ReturnType<typeof captureLogs>;
 beforeEach(() => { logs = captureLogs(); });
 afterEach(() => logs.restore());
+
+/** Redefine an error's name. Jest builds stacks lazily from the name, so the stack is read first. */
+function withStackRead(error: Error, name: PropertyDescriptor): Error {
+  void error.stack;
+  return Object.defineProperty(error, 'name', name);
+}
 
 async function expectLoggedWithoutContent() {
   const text = await logs.text();
@@ -265,6 +279,90 @@ describe('dispatch tags, which the model can fill with free text', () => {
   });
 });
 
+describe('fields the model fills in with something other than what was asked for', () => {
+  it('memory formatting: "valid" is not a boolean', async () => {
+    haiku.mockResolvedValue({ valid: MARKER, content: 'x', category: 'PREFERENCE' });
+    await formatMemoryRequest('remember this');
+    await processMemoryUpdate('old', 'PREFERENCE' as never, 'change it');
+    await expectLoggedWithoutContent();
+  });
+
+  it('turn resolution: needId is free text', async () => {
+    await resolveStreamTurn({
+      requestId: 'r', sessionId: 's', turnId: 't', currentStage: 4, isInvitationPhase: false, content: 'x', history: [],
+      session: { status: 'ACTIVE' }, metadata: { stage4WalkthroughAction: { action: 'COVERED', needId: MARKER } },
+      captured: {}, emitVisibleChunk: jest.fn(), accumulatedText: 'Can you say more about what you mean?',
+    } as never);
+    expect(await logs.text()).toContain('asks for clarification');
+    await expectLoggedWithoutContent();
+  });
+
+  it('stage 4 walkthrough: needId is not the current need', async () => {
+    (getStage4State as jest.Mock).mockResolvedValue({
+      walkthrough: { phase: 'MY_NEEDS', currentNeed: { id: 'n1', status: 'open' } },
+    });
+    expect(await applyStage4WalkthroughAction('s', 'u', { action: 'COVERED', needId: MARKER })).toBe(false);
+    expect(await logs.text()).toContain('non-current need');
+    await expectLoggedWithoutContent();
+  });
+
+  it('streaming turn: unknown tool name', async () => {
+    (getSonnetStreamingResponse as jest.Mock).mockReturnValue((async function* () {
+      yield { type: 'text', text: 'Visible reply.' };
+      yield { type: 'tool_use', name: MARKER, input: {} };
+      yield { type: 'done' };
+    })());
+    await runStreamTurnModel({
+      requestId: 'r', sessionId: 's', turnId: 't', currentStage: 1, isInvitationPhase: false, userTurnCount: 1,
+      prompt: { staticBlock: 's', dynamicBlock: 'd' }, messagesWithContext: [{ role: 'user', content: 'x' }],
+      emitVisibleChunk: jest.fn(), isClientDisconnected: () => false,
+    } as never);
+    expect(await logs.text()).toContain('unknown tool call');
+    await expectLoggedWithoutContent();
+  });
+
+  it('empathy gap analysis: severity, action and score are free text', async () => {
+    db.reconcilerResult.findFirst.mockResolvedValue(null);
+    db.reconcilerResult.create.mockResolvedValue({});
+    sonnet.mockResolvedValue(JSON.stringify({
+      alignment: { score: MARKER, summary: '', correctlyIdentified: [] },
+      gaps: { severity: MARKER, summary: '', missedFeelings: [], misattributions: [], mostImportantGap: null },
+      recommendation: { action: MARKER, rationale: '', sharingWouldHelp: false, suggestedShareFocus: null },
+    }));
+    await analyzeEmpathyGap({
+      sessionId: 's1', guesser: { id: 'a', name: 'A' }, subject: { id: 'b', name: 'B' },
+      empathyStatement: 'x', witnessingContent: { userMessages: 'x', themes: [] },
+    });
+    expect(await logs.text()).toContain('Reconciler analysis saved');
+    await expectLoggedWithoutContent();
+  });
+});
+
+describe('reconciler outcome for one direction', () => {
+  it.each(['PROCEED', MARKER])('stored severity, action and names are not logged as text (action %s)', async (action) => {
+    const reconciler = await import('../services/reconciler/analysis');
+    const breaker = await import('../services/reconciler/circuit-breaker');
+    jest.spyOn(breaker, 'checkAttempts').mockResolvedValue({ shouldSkipReconciler: false, attempts: 0 } as never);
+    jest.spyOn(reconciler, 'getEmpathyData').mockResolvedValue({ statement: MARKER } as never);
+    jest.spyOn(reconciler, 'getWitnessingContent').mockResolvedValue({ userMessages: MARKER, themes: [MARKER] });
+    db.user.findUnique.mockResolvedValue({ id: 'u', name: MARKER, firstName: MARKER });
+    db.reconcilerResult.findFirst.mockResolvedValue({
+      alignmentScore: 80, gapSeverity: MARKER, recommendedAction: action, missedFeelings: [], misattributions: [],
+    });
+    db.message.findFirst.mockResolvedValue(null);
+    const tx = {
+      empathyAttempt: { findFirst: jest.fn().mockResolvedValue(null), updateMany: jest.fn() },
+      message: { create: jest.fn().mockResolvedValue({ id: 'm', content: MARKER, timestamp: new Date() }) },
+    };
+    (prisma as unknown as { $transaction: unknown }).$transaction = jest.fn((run) => run(tx));
+    await runReconcilerForDirection('s', 'a', 'b').catch(() => undefined);
+    const text = await logs.text();
+    expect(text).toContain('Reconciler outcome');
+    expect(text).toContain('Created alignment message');
+    expect(text).not.toContain(MARKER);
+  });
+});
+
 describe('errors that quote the text they failed on', () => {
   it('unparseable model output is not quoted in the thrown error or the logs', async () => {
     expect(() => extractJsonFromResponse(`${MARKER} not json`, { debug: true })).toThrow(/^(?!.*zqx-private-words)/);
@@ -289,6 +387,38 @@ describe('errors that quote the text they failed on', () => {
     error.name = 'PrismaClientValidationError';
     logger.error('save failed:', error);
     await expectLoggedWithoutContent();
+  });
+
+  it('the logger withholds Zod errors, which quote a rejected value', async () => {
+    const parsed = z.enum(['a', 'b']).safeParse(MARKER);
+    logger.error('rejected:', parsed.error);
+    await expectLoggedWithoutContent();
+  });
+
+  it.each<[string, () => unknown]>([
+    ['a name that throws when read', () => withStackRead(new Error('m'), { get() { throw new Error('no'); } })],
+    ['a name that cannot be made a string', () => withStackRead(new Error('m'), { value: Object.create(null) })],
+    ['a frozen error', () => Object.freeze(new Error('m'))],
+    ['an object with no prototype', () => Object.create(null)],
+  ])('the logger does not throw on %s', async (_label, make) => {
+    expect(() => logger.error('odd:', make())).not.toThrow();
+    expect(await logs.text()).toContain('error');
+  });
+
+  it('the logger does not throw when the message is not a string', () => {
+    expect(() => logger.error(Object.create(null), { a: 1 })).not.toThrow();
+    expect(() => logger.error({ toString() { throw new Error('no'); } } as never, { a: 1 })).not.toThrow();
+  });
+
+  it.each<[string, unknown, string]>([
+    ['message throws when read', { name: 'SyntaxError', get message() { throw new Error('no'); } }, 'withheld'],
+    ['message is not a string', { name: 'SyntaxError', message: { toString: () => MARKER } }, 'withheld'],
+    ['error is null', null, 'line'],
+    ['error is a string', 'text', 'line'],
+  ])('redactErrorText does not throw when %s, and leaves out what it cannot check', (_label, error, expected) => {
+    const redacted = redactErrorText(error as never, expected === 'line' ? 'a line' : `a line ${MARKER}`);
+    expect(redacted).toContain(expected);
+    expect(redacted).not.toContain(MARKER);
   });
 
   it('the logger still reports ordinary errors in full', async () => {

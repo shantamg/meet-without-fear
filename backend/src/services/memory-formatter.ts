@@ -122,7 +122,7 @@ Note: This memory will apply globally to all sessions.`;
       callType: BrainActivityCallType.MEMORY_FORMATTING,
     });
 
-    logger.info(`${logPrefix} Haiku response:`, { received: !!response, valid: response?.valid });
+    logger.info(`${logPrefix} Haiku response:`, { received: !!response, valid: response?.valid === true });
 
     if (!response) {
       return {
@@ -261,7 +261,7 @@ Apply the requested changes while keeping the memory clear and concise.`;
       callType: BrainActivityCallType.MEMORY_FORMATTING,
     });
 
-    logger.info(`${logPrefix} Haiku update response:`, { received: !!response, valid: response?.valid });
+    logger.info(`${logPrefix} Haiku update response:`, { received: !!response, valid: response?.valid === true });
 
     if (!response) {
       return {

@@ -8,6 +8,7 @@ import { errorHandler, notFoundHandler } from './middleware/errors';
 import { scannerFilter } from './middleware/scanner-filter';
 import { globalRateLimit } from './middleware/rate-limit';
 import { logger } from './lib/logger';
+import { routeTemplate } from './lib/route-template';
 
 const app = express();
 
@@ -75,11 +76,12 @@ app.use(scannerFilter);
 // Request logging
 app.use((req, res, next) => {
   const hasAuth = !!req.headers.authorization;
-  logger.info(`[${new Date().toISOString()}] ${req.method} ${req.path} (auth: ${hasAuth})`);
+  const route = routeTemplate(req);
+  logger.info(`[${new Date().toISOString()}] ${req.method} ${route} (auth: ${hasAuth})`);
 
   // Log response status
   res.on('finish', () => {
-    logger.info(`[${new Date().toISOString()}] ${req.method} ${req.path} -> ${res.statusCode}`);
+    logger.info(`[${new Date().toISOString()}] ${req.method} ${route} -> ${res.statusCode}`);
   });
   next();
 });

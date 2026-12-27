@@ -1,12 +1,57 @@
 /**
  * Some errors quote the data they failed on: JSON.parse shows a snippet of its
- * input and Prisma validation prints the whole query. Here that data is session
- * content, so the message is replaced before it can be logged.
+ * input, Prisma validation prints the whole query, Zod repeats a rejected value
+ * and Express repeats a path parameter it cannot decode (a URIError). Here that
+ * data can be session content, so the message is replaced before it is logged.
+ *
+ * This covers the error it is given and nothing else: not its `cause`, not
+ * errors nested in other arguments, not text a caller already put in a string.
  */
-const CONTENT_QUOTING_ERRORS = new Set(['SyntaxError', 'PrismaClientValidationError']);
+const CONTENT_QUOTING_ERRORS = new Set(['SyntaxError', 'PrismaClientValidationError', 'ZodError', 'URIError']);
 
-/** Remove `error`'s message from `text` (a log line or stack) if it may quote content. */
-export function redactErrorText(error: { name?: unknown; message?: unknown }, text: string): string {
-  if (!CONTENT_QUOTING_ERRORS.has(String(error.name)) || !error.message) return text;
-  return text.split(String(error.message)).join(`[${String(error.name)} message withheld]`);
+/** Used when an error cannot be read, so it is unknown what its text holds. */
+const UNREADABLE = '[log line withheld: unreadable error]';
+
+/** True when `error`'s message may quote content. Throws if its name cannot be read. */
+const mayQuoteContent = (error: unknown): boolean =>
+  CONTENT_QUOTING_ERRORS.has((error as { name?: unknown } | null | undefined)?.name as string);
+
+/** Remove `error`'s message from `text` (a log line or stack) if it may quote content. Never throws. */
+export function redactErrorText(error: unknown, text: string): string {
+  try {
+    if (!mayQuoteContent(error)) return text;
+    const { name, message } = error as { name: string; message?: unknown };
+    if (message === undefined || message === '') return text;
+    if (typeof message !== 'string') return UNREADABLE;
+    return text.split(message).join(`[${name} message withheld]`);
+  } catch {
+    return UNREADABLE;
+  }
+}
+
+/**
+ * Names of the fields such an error carries besides its message, which can hold
+ * the same data (Zod's `issues`, body-parser's `body`). Never throws.
+ */
+export function contentFieldsOf(error: unknown): string[] {
+  try {
+    return mayQuoteContent(error) ? Object.keys(error as object) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** `value` if it is one of the `known` labels. For values a model or a client filled in. */
+export function knownLabel(value: unknown, known: readonly string[]): string {
+  return known.includes(value as string) ? (value as string) : 'unrecognized';
+}
+
+/** False for a value that throws when put into a string. */
+export function isPrintable(value: unknown): boolean {
+  try {
+    void `${value}`;
+    return true;
+  } catch {
+    return false;
+  }
 }

@@ -177,7 +177,7 @@ export async function applyStage4WalkthroughAction(
     logger.warn('[applyStage4WalkthroughAction] Ignoring action for non-current need', {
       sessionId,
       userId,
-      actionNeedId: action.needId,
+      actionNeedIdLength: action.needId.length,
       currentNeedId: currentNeed.id,
     });
     return false;

@@ -1,7 +1,11 @@
 import { Request, Response } from 'express';
 import { logger } from '../lib/logger';
+import { knownLabel } from '../lib/log-redaction';
 
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
+
+/** OpenAI's voices. Used for logging only: the value comes from the client. */
+const KNOWN_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'onyx', 'nova', 'sage', 'shimmer', 'verse'];
 
 const TTS_MAX_RETRIES = 2;
 const TTS_BASE_DELAY_MS = 500;
@@ -47,12 +51,16 @@ export const streamTTS = async (req: Request, res: Response): Promise<void | Res
 
     // Validate model - only allow OpenAI TTS models
     if (modelId !== 'tts-1' && modelId !== 'tts-1-hd') {
-      logger.warn(`[TTS] Invalid model '${modelId}' requested. Falling back to 'tts-1'.`);
+      logger.warn("[TTS] Invalid model requested. Falling back to 'tts-1'.");
       modelId = 'tts-1';
     }
 
     const ttsParams = { model: modelId, input: text, voice: voiceId, speed: speechSpeed };
-    const logContext = { model: modelId, voice: voiceId, textLength: text.length };
+    const logContext = {
+      model: modelId,
+      voice: knownLabel(voiceId, KNOWN_VOICES),
+      textLength: typeof text === 'string' ? text.length : null,
+    };
 
     let response: globalThis.Response | undefined;
     let lastStatus = 0;
@@ -76,7 +84,6 @@ export const streamTTS = async (req: Request, res: Response): Promise<void | Res
         // Non-retryable error — log and return immediately
         logger.error('[TTS] OpenAI API error (non-retryable)', {
           status: response.status,
-          errorBody: lastErrorText,
           ...logContext,
         });
         return res.status(response.status).json({ error: `OpenAI API error: ${lastErrorText}` });
@@ -87,7 +94,6 @@ export const streamTTS = async (req: Request, res: Response): Promise<void | Res
       // All retries exhausted
       logger.error('[TTS] OpenAI API error after retries exhausted', {
         status: lastStatus,
-        errorBody: lastErrorText,
         retries: TTS_MAX_RETRIES,
         ...logContext,
       });

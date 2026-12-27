@@ -180,8 +180,23 @@ describe('streamTTS controller', () => {
       expect(statusMock).toHaveBeenCalledWith(400);
       expect(mockLogger.error).toHaveBeenCalledWith(
         '[TTS] OpenAI API error (non-retryable)',
-        expect.objectContaining({ status: 400, errorBody: 'Bad Request' }),
+        expect.objectContaining({ status: 400 }),
       );
+    });
+
+    it.each([400, 503])('logs neither the submitted text nor what the provider said about it (%s)', async (status) => {
+      const marker = 'zqx-private-words';
+      streamTTS = await loadController();
+      mockFetchError(status, `cannot speak: ${marker}`);
+      const { req, res } = createMockReqRes({ body: {}, query: { text: marker, voice: marker, model: marker } });
+
+      const done = streamTTS(req, res);
+      await jest.runAllTimersAsync();
+      await done;
+
+      const logged = JSON.stringify([...mockLogger.error.mock.calls, ...mockLogger.warn.mock.calls]);
+      expect(logged).toContain(`"status":${status}`);
+      expect(logged).not.toContain(marker);
     });
 
     it('returns immediately for 401 errors without retrying', async () => {

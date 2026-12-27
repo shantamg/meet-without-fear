@@ -240,7 +240,7 @@ Write only the user-facing conversational response. Do not include tool JSON, XM
           offerReadyToShare: toolMetadata.offerReadyToShare,
         });
       } else {
-        logger.warn(`[sendMessageStream:${requestId}] Ignoring unknown tool call: ${event.name}`);
+        logger.warn(`[sendMessageStream:${requestId}] Ignoring unknown tool call (name length: ${String(event.name).length})`);
       }
       continue;
     }

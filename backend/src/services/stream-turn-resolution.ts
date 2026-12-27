@@ -158,7 +158,7 @@ export async function resolveStreamTurn(
   ) {
     logger.warn(`[sendMessageStream:${requestId}] Ignoring Stage 4 state capture because visible response asks for clarification`, {
       action: metadata.stage4WalkthroughAction.action,
-      needId: metadata.stage4WalkthroughAction.needId ?? null,
+      hasNeedId: !!metadata.stage4WalkthroughAction.needId,
       stage4ProposalCount: metadata.stage4Proposals?.length ?? 0,
     });
     metadata.stage4WalkthroughAction = {

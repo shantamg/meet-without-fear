@@ -9,6 +9,7 @@ import { ErrorCode, ApiError, ApiResponse } from '@meet-without-fear/shared';
 import { ZodError } from 'zod';
 import { logger } from '../lib/logger';
 import { redactErrorText } from '../lib/log-redaction';
+import { routeTemplate } from '../lib/route-template';
 
 // ============================================================================
 // API Error Classes
@@ -116,7 +117,7 @@ export function errorHandler(
     const logFn = is4xx ? logger.warn.bind(logger) : logger.error.bind(logger);
     logFn(redactErrorText(err, `[${err.name}] ${err.message}`), {
       ...(is4xx ? {} : { stack: redactErrorText(err, err.stack ?? '') }),
-      path: req.path,
+      path: routeTemplate(req),
       method: req.method,
     });
   }

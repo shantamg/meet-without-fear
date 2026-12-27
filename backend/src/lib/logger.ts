@@ -13,7 +13,7 @@
 import winston from 'winston';
 import Transport from 'winston-transport';
 import * as Sentry from '@sentry/node';
-import { redactErrorText } from './log-redaction';
+import { contentFieldsOf, isPrintable, redactErrorText } from './log-redaction';
 import { getRequestContext } from './request-context';
 
 const isDev = process.env.NODE_ENV !== 'production';
@@ -35,13 +35,16 @@ const contextFormat = winston.format((info) => {
 });
 
 /**
- * Winston appends an error argument's message to the line. Withhold it for
- * errors whose message quotes the content being processed.
+ * Winston appends an error argument's message to the line and copies its other
+ * fields next to it. Withhold both for errors that quote the content being
+ * processed. Must not throw: a logging call is not allowed to fail its caller.
  */
 const redactErrorFormat = winston.format((info) => {
+  if (!isPrintable(info.message)) info.message = '[unprintable message]';
   const [error] = (info[Symbol.for('splat')] as unknown[] | undefined) ?? [];
   if (error && typeof error === 'object') {
-    info.message = redactErrorText(error, String(info.message));
+    for (const field of contentFieldsOf(error)) if (field !== 'level' && field !== 'message') delete info[field];
+    if (typeof info.message === 'string') info.message = redactErrorText(error, info.message);
     if (typeof info.stack === 'string') info.stack = redactErrorText(error, info.stack);
   }
   return info;

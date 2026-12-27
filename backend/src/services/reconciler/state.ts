@@ -37,6 +37,7 @@ import {
   getEmpathyData,
   getWitnessingContent,
   analyzeEmpathyGap,
+  outcomeForLog,
 } from './analysis';
 import { checkAttempts, hasContextAlreadyBeenShared, markResultHandledAlreadyShared } from './circuit-breaker';
 import { generateShareSuggestion } from './sharing';
@@ -255,11 +256,11 @@ export async function runReconcilerForDirection(
     action === 'OFFER_SHARING' ||
     (action === 'OFFER_OPTIONAL' && hasSuggestedFocus);
 
-  logger.info('Reconciler outcome', { severity: result.gaps.severity, action, hasSuggestedFocus, shouldOfferSharing });
+  logger.info('Reconciler outcome', { ...outcomeForLog(result), hasSuggestedFocus, shouldOfferSharing });
 
   if (!shouldOfferSharing) {
     // No sharing needed - mark as READY (will reveal when both directions are ready)
-    logger.info('No sharing needed, marking READY', { action, hasSuggestedFocus, guesserId: guesserInfo.id, subjectId: subjectInfo.id });
+    logger.info('No sharing needed, marking READY', { hasSuggestedFocus, guesserId: guesserInfo.id, subjectId: subjectInfo.id });
     await markEmpathyReady(sessionId, guesserId, subjectInfo.name);
 
     return {
