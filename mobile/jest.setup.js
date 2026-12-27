@@ -710,3 +710,20 @@ console.error = (...args) => {
     originalConsoleError.apply(console, args);
   }
 };
+
+// React Query keeps an unused query or mutation for five minutes, on a timer that would keep Jest running that long after
+// the last test, or for good if a mutation never settles. The timers still fire; they just do not hold the process open.
+require('@tanstack/react-query').timeoutManager.setTimeoutProvider({
+  setTimeout: (callback, delay) => {
+    const timer = setTimeout(callback, delay);
+    timer.unref?.();
+    return timer;
+  },
+  clearTimeout: (timer) => clearTimeout(timer),
+  setInterval: (callback, delay) => {
+    const timer = setInterval(callback, delay);
+    timer.unref?.();
+    return timer;
+  },
+  clearInterval: (timer) => clearInterval(timer),
+});
