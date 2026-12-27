@@ -786,7 +786,7 @@ export function UnifiedSessionScreen({
     onMemorySuggestion: (suggestion) => {
       // Only show memory suggestions for the current session
       if (suggestion.sessionId === sessionId) {
-        console.log('[UnifiedSessionScreen] Received memory suggestion:', suggestion);
+        console.log('[UnifiedSessionScreen] Received memory suggestion:', suggestion.id);
         setMemorySuggestion(suggestion as MemorySuggestion);
       }
     },

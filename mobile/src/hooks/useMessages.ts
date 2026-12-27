@@ -387,7 +387,7 @@ export function useFetchInitialMessage(
       );
     },
     onSuccess: (data, { sessionId }) => {
-      console.log('[useFetchInitialMessage] Success! Message:', data.message.content.substring(0, 50));
+      console.log('[useFetchInitialMessage] Success! Message length:', data.message.content.length);
       const stage = data.message.stage;
 
       // Add the AI message to the cache
