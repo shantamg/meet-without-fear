@@ -100,7 +100,7 @@ export async function handleDispatch(
   dispatchTag: DispatchTag,
   context: DispatchContext
 ): Promise<string | null> {
-  logger.info(`[Dispatch Handler] Triggered: ${dispatchTag}`);
+  logger.info(`[Dispatch Handler] Triggered: {length: ${dispatchTag.length}}`);
 
   switch (dispatchTag) {
     case 'EXPLAIN_PROCESS':
@@ -117,7 +117,7 @@ Is there something specific you'd like to note down?`;
 
     default:
       if (/^SAFETY_CONCERN/i.test(dispatchTag)) {
-        logger.info(`[Dispatch Handler] Routing safety tag "${dispatchTag}" to retry guidance`);
+        logger.info(`[Dispatch Handler] Routing safety tag to retry guidance`);
         return `I'm sorry, I had trouble responding to that safely. Something in the wording appears to touch on safety-sensitive harm, crisis, or risk, so I paused instead of guessing.
 
 Could you try again with a little more concrete context and less shorthand? For example, name what happened, who is currently safe or unsafe, and what kind of help you want from me right now.`;
@@ -127,11 +127,11 @@ Could you try again with a little more concrete context and less shorthand? For 
       // SHOW_SHARING_HISTORY, CLARIFY_SHARE_HISTORY) — route to the process explainer
       // rather than falling through to an empty response (issue #312).
       if (/SHAR|PROCESS|EXPLAIN|HISTORY|STAGE/i.test(dispatchTag)) {
-        logger.info(`[Dispatch Handler] Routing process-related tag "${dispatchTag}" to EXPLAIN_PROCESS`);
+        logger.info(`[Dispatch Handler] Routing process-related tag to EXPLAIN_PROCESS`);
         return handleProcessExplanation(context);
       }
       // Truly unknown tags are ignored — the AI's original streamed response is used instead.
-      logger.warn(`[Dispatch Handler] Unknown tag ignored (using AI response): ${dispatchTag}`);
+      logger.warn(`[Dispatch Handler] Unknown tag ignored (using AI response): {length: ${dispatchTag.length}}`);
       return null;
   }
 }

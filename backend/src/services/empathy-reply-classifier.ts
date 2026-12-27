@@ -100,7 +100,7 @@ Classify.`;
 
     if (!result || !isValidClassification(result)) {
       logger.warn('[EmpathyReplyClassifier] Haiku returned invalid output; defaulting to revise', {
-        result,
+        received: !!result,
       });
       return { intent: 'revise', correction: null };
     }

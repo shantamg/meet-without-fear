@@ -97,7 +97,7 @@ export function extractJsonFromResponse(
   const { debug = false } = options;
 
   if (debug) {
-    logger.info('[JSON Extractor] Raw response:', response);
+    logger.info('[JSON Extractor] Raw response:', { length: response.length });
   }
 
   // Strategy 1: Extract JSON from code blocks (case-insensitive, optional language tag)
@@ -169,7 +169,7 @@ export function extractJsonFromResponse(
     if (debug) logger.info('[JSON Extractor] Full response parse failed:', error);
   }
 
-  throw new Error(`Failed to extract JSON from LLM response: ${response.substring(0, 200)}...`);
+  throw new Error(`Failed to extract JSON from LLM response {length: ${response.length}}`);
 }
 
 /**

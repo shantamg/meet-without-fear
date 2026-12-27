@@ -13,6 +13,7 @@
 import winston from 'winston';
 import Transport from 'winston-transport';
 import * as Sentry from '@sentry/node';
+import { redactErrorText } from './log-redaction';
 import { getRequestContext } from './request-context';
 
 const isDev = process.env.NODE_ENV !== 'production';
@@ -29,6 +30,19 @@ const contextFormat = winston.format((info) => {
     if (ctx.sessionId) info.sessionId = ctx.sessionId;
     if (ctx.userId) info.userId = ctx.userId;
     if (ctx.requestId) info.requestId = ctx.requestId;
+  }
+  return info;
+});
+
+/**
+ * Winston appends an error argument's message to the line. Withhold it for
+ * errors whose message quotes the content being processed.
+ */
+const redactErrorFormat = winston.format((info) => {
+  const [error] = (info[Symbol.for('splat')] as unknown[] | undefined) ?? [];
+  if (error && typeof error === 'object') {
+    info.message = redactErrorText(error, String(info.message));
+    if (typeof info.stack === 'string') info.stack = redactErrorText(error, info.stack);
   }
   return info;
 });
@@ -71,6 +85,7 @@ export const logger = winston.createLogger({
   silent: isTest,
   format: winston.format.combine(
     contextFormat(),
+    redactErrorFormat(),
     winston.format.timestamp(),
     winston.format.errors({ stack: true }),
     isDev

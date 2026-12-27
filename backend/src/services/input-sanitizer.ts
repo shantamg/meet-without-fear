@@ -72,7 +72,7 @@ export function sanitizeForPrompt(userInput: string): SanitizeResult {
 
   if (injectionDetected) {
     logger.warn('Possible prompt injection detected', {
-      inputPreview: userInput.substring(0, 200),
+      inputLength: userInput.length,
     });
   }
 

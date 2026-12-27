@@ -60,10 +60,6 @@ const TAG_TRAP_MIN_RESPONSE_CHARS = 50;
 /** Matches a possible hidden-tag prefix at the end of a buffer (e.g. "<dra"). */
 const PARTIAL_TAG_PATTERN = /<\/?(d|n|s)[a-z0-9_-]*$/i;
 
-function truncateForLog(value: string): string {
-  return value.substring(0, 160) + (value.length > 160 ? '...' : '');
-}
-
 function stripHiddenTags(text: string): string {
   return text
     .replace(/<draft>[\s\S]*?<\/draft>/gi, '')
@@ -303,7 +299,7 @@ export class StreamTagSanitizer {
     const needMatch = buffer.match(/<need>([\s\S]*?)<\/need>/i);
     if (needMatch) {
       this.captured.need = needMatch[1].trim();
-      this.logger.info?.(`[HIDDEN NEED]: ${truncateForLog(this.captured.need)}`);
+      this.logger.info?.(`[HIDDEN NEED]: {length: ${this.captured.need.length}}`);
     }
 
     const needActionMatch = buffer.match(
@@ -311,7 +307,7 @@ export class StreamTagSanitizer {
     );
     if (needActionMatch) {
       this.captured.needAction = needActionMatch[0].trim();
-      this.logger.info?.(`[HIDDEN NEED ACTION]: ${truncateForLog(this.captured.needAction)}`);
+      this.logger.info?.(`[HIDDEN NEED ACTION]: {length: ${this.captured.needAction.length}}`);
     }
 
     const needsMatch = buffer.match(/<needs>([\s\S]*?)<\/needs>/i);
@@ -331,7 +327,7 @@ export class StreamTagSanitizer {
     );
     if (stage4WalkthroughMatch) {
       this.captured.stage4Walkthrough = stage4WalkthroughMatch[1].trim();
-      this.logger.info?.(`[HIDDEN STAGE 4 WALKTHROUGH]: ${truncateForLog(this.captured.stage4Walkthrough)}`);
+      this.logger.info?.(`[HIDDEN STAGE 4 WALKTHROUGH]: {length: ${this.captured.stage4Walkthrough.length}}`);
     }
 
     const dispatchMatch = buffer.match(/<dispatch>([\s\S]*?)<\/dispatch>/i);

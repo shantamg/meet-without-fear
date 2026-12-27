@@ -174,7 +174,7 @@ export async function detectRecurringTheme({
       },
     });
 
-    logger.info('[ThemeDetector] Upserted recurring theme', { tag, sessionCount, userId });
+    logger.info('[ThemeDetector] Upserted recurring theme', { tagLength: tag.length, sessionCount, userId });
   } catch (err) {
     logger.error('[ThemeDetector] Unexpected error during theme detection (non-fatal):', err);
   }

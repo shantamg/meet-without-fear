@@ -535,7 +535,7 @@ export async function getHaikuJson<T>(
     return extractJsonFromResponse(response) as T;
   } catch (error) {
     logger.error('[Bedrock] Failed to parse Haiku JSON response:', error);
-    logger.error('[Bedrock] Raw response:', response);
+    logger.error('[Bedrock] Raw response:', { length: response.length });
     // Retry once
     const retry = await getModelCompletion('haiku', {
       ...options,
@@ -763,7 +763,7 @@ export async function* getSonnetStreamingResponse(
       try {
         logger.info(`[Bedrock] MOCK_LLM enabled, loading fixture ${fixtureId} index ${options.mockResponseIndex}`);
         const mockResponse = getFixtureResponseByIndex(fixtureId, options.mockResponseIndex);
-        logger.info(`[Bedrock] Yielding mock response: "${mockResponse.substring(0, 80)}..."`);
+        logger.info(`[Bedrock] Yielding mock response: {length: ${mockResponse.length}}`);
 
         yield { type: 'text', text: mockResponse };
         yield { type: 'done', usage: { inputTokens: 0, outputTokens: 0 } };

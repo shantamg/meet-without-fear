@@ -102,7 +102,7 @@ export function scheduleStreamTurnBackgroundJobs(params: StreamTurnBackgroundPar
 
       logger.info(`[sendMessageStream:${requestId}] ✅ Classification finished:`, {
         factsCount: result?.notableFacts?.length ?? 0,
-        topicContext: result?.topicContext?.substring(0, 50),
+        topicContextLength: result?.topicContext?.length ?? 0,
       });
     } catch (err) {
       logger.error(`[sendMessageStream:${requestId}] ❌ Classification failed:`, err);

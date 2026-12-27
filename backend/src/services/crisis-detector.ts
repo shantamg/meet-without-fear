@@ -150,7 +150,7 @@ export function detectCrisis(message: string): CrisisDetectionResult {
     const logData = {
       severity: highestSeverity,
       categories,
-      messagePreview: message.substring(0, 100),
+      messageLength: message.length,
     };
 
     switch (highestSeverity) {

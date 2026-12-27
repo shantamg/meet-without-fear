@@ -2,7 +2,8 @@
  * Tests for Bedrock Streaming functionality
  */
 
-import { getSonnetStreamingResponse, StreamEvent, resetBedrockClient } from '../bedrock';
+import { getHaikuJson, getSonnetStreamingResponse, StreamEvent, resetBedrockClient } from '../bedrock';
+import { captureLogs } from '../../testing/log-capture';
 
 // Mock the Anthropic Bedrock SDK
 jest.mock('@anthropic-ai/bedrock-sdk', () => {
@@ -99,6 +100,37 @@ describe('getSonnetStreamingResponse', () => {
       type: 'done',
       usage: { inputTokens: 10, outputTokens: 5 },
     });
+  });
+
+  it('does not log model text when tool input or Haiku JSON fails to parse', async () => {
+    const logs = captureLogs();
+    try {
+      mockStream.mockReturnValue({
+        [Symbol.asyncIterator]: async function* () {
+          yield { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 't', name: 'x' } };
+          yield { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: 'zqx-private-words' } };
+          yield { type: 'content_block_stop', index: 0 };
+        },
+        finalMessage: jest.fn().mockResolvedValue({ usage: { input_tokens: 1, output_tokens: 1 }, stop_reason: 'end_turn' }),
+      });
+      const request = { messages: [{ role: 'user' as const, content: 'x' }], systemPrompt: '', sessionId: 's', turnId: 't', operation: 'test' };
+      for await (const _event of getSonnetStreamingResponse(request)) { /* drain */ }
+
+      const create = jest.fn().mockResolvedValue({
+        content: [{ type: 'text', text: 'zqx-private-words' }],
+        usage: { input_tokens: 1, output_tokens: 1 },
+      });
+      resetBedrockClient();
+      (AnthropicBedrock as unknown as jest.Mock).mockImplementation(() => ({ messages: { create } }));
+      await getHaikuJson(request as never).catch(() => null);
+
+      const text = await logs.text();
+      expect(text).toContain('Failed to parse tool input JSON');
+      expect(text).toContain('Raw response');
+      expect(text).not.toContain('zqx-private-words');
+    } finally {
+      logs.restore();
+    }
   });
 
   it('should accumulate and yield tool use results', async () => {

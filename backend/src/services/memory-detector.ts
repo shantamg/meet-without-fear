@@ -184,7 +184,7 @@ export async function detectMemoryIntent(
 
   const contextInfo = recentMessages ? ` with ${recentMessages.length} recent messages for context` : '';
   logger.info(
-    `${logPrefix} Starting detection for message (${message.length} chars)${contextInfo}: "${message.substring(0, 100)}${message.length > 100 ? '...' : ''}"`,
+    `${logPrefix} Starting detection for message (${message.length} chars)${contextInfo}`,
   );
 
   const systemPrompt = `You are a memory detection assistant in a therapy/mediation context. 
@@ -230,7 +230,7 @@ Output only valid JSON with no markdown formatting or extra text.`;
     return fallbackResult;
   }
 
-  logger.info(`${logPrefix} Haiku raw response:`, JSON.stringify(response, null, 2));
+  logger.info(`${logPrefix} Haiku responded`);
 
   // Validate and normalize the response
   const result = normalizeDetectionResult(response);
@@ -240,10 +240,9 @@ Output only valid JSON with no markdown formatting or extra text.`;
     suggestionCount: result.suggestions.length,
     suggestions: result.suggestions.map(s => ({
       category: s.category,
-      content: s.suggestedContent,
+      contentLength: s.suggestedContent.length,
       confidence: s.confidence,
     })),
-    topicContext: result.topicContext,
   });
 
   return result;
@@ -257,7 +256,7 @@ function normalizeDetectionResult(raw: HaikuDetectionResponse): MemoryDetectionR
     .map(suggestion => {
       const category = normalizeCategory(suggestion.category);
       if (!category) {
-        logger.warn('[Memory Detector] Invalid category:', suggestion.category);
+        logger.warn('[Memory Detector] Invalid category from Haiku');
         return null;
       }
 

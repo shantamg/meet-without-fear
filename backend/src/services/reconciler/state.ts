@@ -119,7 +119,7 @@ async function markEmpathyReady(
     return;
   }
 
-  logger.debug('Created alignment message', { guesserId, alignmentMessage });
+  logger.debug('Created alignment message', { guesserId, contentLength: alignmentMessage.length });
 
   // Side effects (Ably publish, reveal check) stay outside the transaction
   // so they don't hold the DB connection open during network I/O.

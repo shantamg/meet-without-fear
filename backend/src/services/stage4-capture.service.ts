@@ -62,7 +62,7 @@ function validateOperationOwnerUserId(
     return operation;
   }
   logger.warn('[stage4-capture] Ignoring non-member ownerUserId from AI output', {
-    ownerUserId: operation.ownerUserId,
+    ownerUserIdLength: operation.ownerUserId.length,
   });
   return { ...operation, ownerUserId: fallbackUserId };
 }

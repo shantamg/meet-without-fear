@@ -412,7 +412,7 @@ export function parseMicroTagResponse(rawResponse: string): ParsedMicroTagRespon
     logger.warn('[micro-tag-parser] Empty response after tag stripping', {
       hasThinking: !!thinking,
       hasDraft: !!draft,
-      dispatchTag: dispatchTag ?? null,
+      dispatchTagLength: dispatchTag?.length ?? null,
     });
   }
 

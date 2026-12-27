@@ -144,7 +144,7 @@ export async function resolveStreamTurn(
     needAction: metadata.needAction?.type ?? null,
     needParseError: metadata.needParseError ?? null,
     stage4ProposalCount: metadata.stage4Proposals?.length ?? 0,
-    dispatchTag: captured.dispatch || parsed.dispatchTag,
+    dispatchTagLength: (captured.dispatch || parsed.dispatchTag)?.length ?? null,
   });
 
   // Clean accumulated text (strip <draft> and <dispatch> tags if they leaked through)
@@ -176,7 +176,7 @@ export async function resolveStreamTurn(
   // ===========================================================================
   const dispatchTag = captured.dispatch || parsed.dispatchTag;
   if (dispatchTag) {
-    logger.info(`[sendMessageStream:${requestId}] Dispatch detected: ${dispatchTag}`);
+    logger.info(`[sendMessageStream:${requestId}] Dispatch detected: {length: ${dispatchTag.length}}`);
     isDispatchMessage = true;
 
     // Build dispatch context with conversation history and session state
@@ -205,7 +205,7 @@ export async function resolveStreamTurn(
       accumulatedText = dispatchedResponse;
     } else {
       // Unknown dispatch tag — fall through and use the AI's original streamed response
-      logger.info(`[sendMessageStream:${requestId}] Unknown dispatch tag "${dispatchTag}" — using original AI response`);
+      logger.info(`[sendMessageStream:${requestId}] Unknown dispatch tag {length: ${dispatchTag.length}} — using original AI response`);
       isDispatchMessage = false;
     }
   }
@@ -216,7 +216,7 @@ export async function resolveStreamTurn(
   // retry/error state instead of saving a misleading canned response.
   if (!accumulatedText.trim()) {
     logger.error(`[sendMessageStream:${requestId}] Empty AI response after tag stripping`, {
-      dispatchTag: dispatchTag ?? null,
+      dispatchTagLength: dispatchTag?.length ?? null,
       scrubbedPlannerText: scrubbedResponse.scrubbed,
     });
     throw new Error('AI response was empty after tag stripping');

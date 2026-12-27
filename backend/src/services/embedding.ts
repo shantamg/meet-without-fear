@@ -226,7 +226,7 @@ export async function searchSessionContent(
   threshold: number = 0.5,
   turnId?: string
 ): Promise<SessionContentMatch[]> {
-  logger.info('[Embedding] searchSessionContent for:', queryText.slice(0, 50));
+  logger.info('[Embedding] searchSessionContent', { queryLength: queryText.length });
 
   const queryEmbedding = await getEmbedding(queryText, { turnId });
   if (!queryEmbedding) {
@@ -389,7 +389,7 @@ export async function searchInnerWorkSessionContent(
   similarity: number;
   isLinked: boolean;
 }>> {
-  logger.info('[Embedding] searchInnerWorkSessionContent for:', queryText.slice(0, 50));
+  logger.info('[Embedding] searchInnerWorkSessionContent', { queryLength: queryText.length });
 
   const queryEmbedding = await getEmbedding(queryText, { turnId, sessionId });
   if (!queryEmbedding) {
@@ -514,7 +514,7 @@ export async function searchTakeaways(
   threshold: number = 0.5,
   turnId?: string,
 ): Promise<TakeawaySearchMatch[]> {
-  logger.info('[Embedding] searchTakeaways for:', queryText.slice(0, 50));
+  logger.info('[Embedding] searchTakeaways', { queryLength: queryText.length });
 
   const queryEmbedding = await getEmbedding(queryText, { turnId });
   if (!queryEmbedding) {
@@ -713,7 +713,7 @@ export async function findRelevantSessions(
   limit: number = 3,
   turnId?: string
 ): Promise<SimilarSession[]> {
-  logger.info('[Embedding] findRelevantSessions for:', userMessage.slice(0, 50));
+  logger.info('[Embedding] findRelevantSessions', { queryLength: userMessage.length });
 
   // First try vector search
   const vectorResults = await findSimilarSessions(userId, userMessage, limit, 0.5, turnId);

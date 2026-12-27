@@ -14,6 +14,8 @@ Sentry.init({
   environment: process.env.NODE_ENV ?? 'development',
   tracesSampleRate: 1.0,
   enabled: !!process.env.SENTRY_DSN,
+  // Request bodies hold user messages, and beforeSend does not see traces.
+  integrations: [Sentry.httpIntegration({ maxIncomingRequestBodySize: 'none' })],
   beforeSend(event) {
     // Drop development environment events to prevent local dev noise in Sentry
     if (event.environment === 'development') return null;

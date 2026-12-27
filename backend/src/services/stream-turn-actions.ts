@@ -325,7 +325,7 @@ export async function persistTurnState(params: PersistTurnStateParams): Promise<
           where: { id: sessionId },
           data: { topicFrame: newTopicFrame },
         });
-        logger.info(`[sendMessageStream:${requestId}] Stage 0: Persisted topic frame "${newTopicFrame}"`);
+        logger.info(`[sendMessageStream:${requestId}] Stage 0: Persisted topic frame {length: ${newTopicFrame.length}}`);
         publishTopicFrameUpdated(sessionId, newTopicFrame, false).catch((err) =>
           logger.warn(`[sendMessageStream:${requestId}] Failed to publish topic_frame_updated:`, err)
         );

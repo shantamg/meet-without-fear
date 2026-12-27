@@ -120,6 +120,7 @@ import { getModelCompletionWithTools } from '../../lib/bedrock';
 import { prisma } from '../../lib/prisma';
 import { publishContextUpdated } from '../realtime';
 import { handleDispatch } from '../dispatch-handler';
+import { captureLogs } from '../../testing/log-capture';
 
 const mockGetModelCompletion = getModelCompletionWithTools as jest.Mock;
 
@@ -335,6 +336,30 @@ Take a look at that framing when you're ready.`;
       const result = await orchestrateResponse(buildContext());
 
       expect(result.analysis).toContain('expressing frustration');
+    });
+  });
+
+  describe('log privacy', () => {
+    it.each([
+      ['a plain reply', 'zqx-private-words', undefined],
+      ['a dispatch with an acknowledgement', '<dispatch>zqx-private-words</dispatch>zqx-private-words', undefined],
+      ['an unknown dispatch', '<dispatch>zqx-private-words</dispatch>zqx-private-words', null],
+    ])('logs no model text for %s', async (_label, reply, dispatched) => {
+      mockGetModelCompletion.mockResolvedValue({
+        text: `<thinking>zqx-private-words</thinking><draft>zqx-private-words</draft>${reply}`,
+        toolInvocations: [],
+      });
+      if (dispatched === null) (handleDispatch as jest.Mock).mockResolvedValueOnce(null);
+      const logs = captureLogs();
+      try {
+        const result = await orchestrateResponse(buildContext({ stage: 2 }));
+        expect(result.usedMock).toBe(false);
+        const text = await logs.text();
+        expect(text).toContain('Stage 2 raw response');
+        expect(text).not.toContain('zqx-private-words');
+      } finally {
+        logs.restore();
+      }
     });
   });
 

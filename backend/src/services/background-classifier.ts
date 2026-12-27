@@ -287,7 +287,7 @@ Output only valid JSON.`;
     const normalized = normalizeResult(result);
     logger.info(`${logPrefix} Classification complete:`, {
       memoryDetected: normalized.memoryIntent.detected,
-      themes: normalized.themes,
+      themeCount: normalized.themes.length,
       hasMetadata: Boolean(normalized.sessionMetadata.title),
       factsCount: normalized.notableFacts?.length ?? 0,
     });

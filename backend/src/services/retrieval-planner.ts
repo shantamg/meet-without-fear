@@ -234,7 +234,9 @@ export async function planRetrieval(
   // Validate schema first
   const schemaResult = RetrievalPlanSchema.safeParse(rawPlan);
   if (!schemaResult.success) {
-    logger.warn('[Retrieval Planner] Schema validation failed, using empty plan:', schemaResult.error);
+    logger.warn('[Retrieval Planner] Schema validation failed, using empty plan:', {
+      issues: schemaResult.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.code}`),
+    });
     return fallbackPlan;
   }
 
@@ -255,14 +257,14 @@ export function validateRetrievalPlan(plan: RetrievalPlan, stage: number, userId
     // Validate schema
     const schemaResult = RetrievalQuerySchema.safeParse(query);
     if (!schemaResult.success) {
-      logger.warn('[Retrieval Planner] Schema validation failed:', query);
+      logger.warn('[Retrieval Planner] Schema validation failed');
       invalidCount.schema++;
       continue;
     }
 
     // Validate stage contract
     if (!validateStageContract(schemaResult.data, stage, userId)) {
-      logger.warn('[Retrieval Planner] Stage contract violation:', query);
+      logger.warn('[Retrieval Planner] Stage contract violation:', { type: schemaResult.data.type, stage });
       invalidCount.contract++;
       continue;
     }

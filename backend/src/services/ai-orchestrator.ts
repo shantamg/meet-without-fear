@@ -596,7 +596,7 @@ Write only the user-facing conversational response. Do not include tool JSON, XM
     if (modelResponse) {
       // Debug: log raw response for Stage 2
       if (context.stage === 2) {
-        logger.info(`[AI Orchestrator] Stage 2 raw response: ${modelResponse.substring(0, 500)}...`);
+        logger.info(`[AI Orchestrator] Stage 2 raw response: {length: ${modelResponse.length}}`);
       }
 
       // Parse semantic tag response (micro-tag format)
@@ -613,7 +613,7 @@ Write only the user-facing conversational response. Do not include tool JSON, XM
 
       // Check for dispatch (off-ramp)
       if (parsed.dispatchTag) {
-        logger.info(`[AI Orchestrator] Dispatch triggered: ${parsed.dispatchTag}`);
+        logger.info(`[AI Orchestrator] Dispatch triggered: {length: ${parsed.dispatchTag.length}}`);
 
         // Build dispatch context for conversation-aware handling
         const dispatchContext: DispatchContext = {
@@ -630,7 +630,7 @@ Write only the user-facing conversational response. Do not include tool JSON, XM
 
         // If dispatch handler returned null (unknown tag), fall through to normal response flow
         if (dispatchedResponse === null) {
-          logger.info(`[AI Orchestrator] Unknown dispatch tag "${parsed.dispatchTag}" — using original AI response`);
+          logger.info(`[AI Orchestrator] Unknown dispatch tag {length: ${parsed.dispatchTag.length}} — using original AI response`);
           traceSteps.push({
             name: `Dispatch (ignored): ${parsed.dispatchTag}`,
             type: 'dispatch',
@@ -656,7 +656,7 @@ Write only the user-facing conversational response. Do not include tool JSON, XM
           // If AI provided an initial response along with dispatch, return both
           // This enables two-message flow: acknowledgment first, then detailed response
           if (parsed.response && parsed.response.trim()) {
-            logger.info(`[AI Orchestrator] Two-message dispatch flow: initial="${parsed.response.substring(0, 50)}..."`);
+            logger.info(`[AI Orchestrator] Two-message dispatch flow: initial={length: ${parsed.response.length}}`);
             finalizeTurnMetrics(context.turnId);
             // Store trace on the ORCHESTRATED_RESPONSE activity via brain service
             storeTurnTrace(context.sessionId, turnId, turnTrace);
@@ -724,7 +724,7 @@ Write only the user-facing conversational response. Do not include tool JSON, XM
       }
 
       if (parsed.thinking) {
-        logger.info(`[AI Orchestrator] Thinking: ${parsed.thinking.substring(0, 100)}...`);
+        logger.info(`[AI Orchestrator] Thinking: {length: ${parsed.thinking.length}}`);
       }
     } else {
       response = getMockResponse(context);

@@ -59,6 +59,9 @@ jest.mock('../../services/context-retriever', () => ({
   formatRetrievedContext: jest.fn().mockReturnValue(''),
 }));
 
+import { detectMemoryIntent } from '../../services/memory-detector';
+import { captureLogs } from '../../testing/log-capture';
+
 // Helper to create mock request
 function createMockRequest(options: {
   user?: {
@@ -523,6 +526,33 @@ describe('Inner Thoughts API', () => {
           memorySuggestion: null,
         },
       });
+    });
+
+    it('does not log the suggested memory', async () => {
+      (prisma.innerWorkSession.findFirst as jest.Mock).mockResolvedValue({
+        ...mockSession,
+        messages: [1, 2, 3].map((n) => ({ id: `m${n}`, role: 'USER', content: 'x', timestamp: new Date() })),
+      });
+      (prisma.innerWorkSession.update as jest.Mock).mockResolvedValue(mockSession);
+      (prisma.innerWorkMessage.create as jest.Mock).mockResolvedValue({
+        id: 'm', sessionId: 'session-123', role: 'USER', content: 'x', timestamp: new Date(),
+      });
+      (bedrock.getSonnetResponse as jest.Mock).mockResolvedValue('{"response": "ok"}');
+      (detectMemoryIntent as jest.Mock).mockResolvedValueOnce({
+        hasMemoryIntent: true,
+        suggestions: [{ category: 'PREFERENCE', suggestedContent: 'zqx-private-words', confidence: 'high', evidence: '' }],
+      });
+      const logs = captureLogs();
+      try {
+        const { res } = createMockResponse();
+        const req = createMockRequest({ user: mockUser, params: { id: 'session-123' }, body: { content: 'zqx-private-words' } });
+        await callHandler(sendInnerWorkMessage, req, res);
+        const text = await logs.text();
+        expect(text).toContain('Memory suggestion detected');
+        expect(text).not.toContain('zqx-private-words');
+      } finally {
+        logs.restore();
+      }
     });
 
     it('rejects message to non-active session', async () => {

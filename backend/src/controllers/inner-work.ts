@@ -890,7 +890,7 @@ export const sendInnerWorkMessage = asyncHandler(
           memorySuggestion = memoryResult.suggestions[0];
           logger.info(`[Inner Thoughts] Memory suggestion detected:`, {
             category: memorySuggestion.category,
-            content: memorySuggestion.suggestedContent,
+            contentLength: memorySuggestion.suggestedContent.length,
             confidence: memorySuggestion.confidence,
           });
         } else {

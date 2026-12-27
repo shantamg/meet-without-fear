@@ -469,8 +469,8 @@ export async function analyzeEmpathyGap(
   logger.info('Analyzing empathy gap', {
     guesserId: input.guesser.id,
     subjectId: input.subject.id,
-    empathyPreview: input.empathyStatement.substring(0, 100),
-    themes: input.witnessingContent.themes,
+    empathyLength: input.empathyStatement.length,
+    themeCount: input.witnessingContent.themes.length,
   });
 
   // Check if we already have a result for this direction

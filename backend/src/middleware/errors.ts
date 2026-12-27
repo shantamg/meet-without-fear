@@ -8,6 +8,7 @@ import { Request, Response, NextFunction } from 'express';
 import { ErrorCode, ApiError, ApiResponse } from '@meet-without-fear/shared';
 import { ZodError } from 'zod';
 import { logger } from '../lib/logger';
+import { redactErrorText } from '../lib/log-redaction';
 
 // ============================================================================
 // API Error Classes
@@ -113,8 +114,8 @@ export function errorHandler(
   if (process.env.NODE_ENV !== 'test') {
     const is4xx = err instanceof AppError && err.statusCode >= 400 && err.statusCode < 500;
     const logFn = is4xx ? logger.warn.bind(logger) : logger.error.bind(logger);
-    logFn(`[${err.name}] ${err.message}`, {
-      ...(is4xx ? {} : { stack: err.stack }),
+    logFn(redactErrorText(err, `[${err.name}] ${err.message}`), {
+      ...(is4xx ? {} : { stack: redactErrorText(err, err.stack ?? '') }),
       path: req.path,
       method: req.method,
     });
