@@ -115,11 +115,17 @@ describe('useEmotions', () => {
     const sessionId = 'test-session-123';
 
     it('fetches emotions for session', async () => {
+      const response = Promise.withResolvers<{ readings: never[] }>();
+      mockGet.mockImplementation((url: string) =>
+        url.includes('/emotions') ? response.promise : Promise.resolve({ exercises: [] })
+      );
+
       const { result } = await renderHook(() => useEmotions(sessionId), {
               wrapper: createWrapper(),
             });
 
       expect(result.current.isLoadingEmotions).toBe(true);
+      response.resolve({ readings: [] });
 
       await waitFor(() => {
         expect(result.current.isLoadingEmotions).toBe(false);
@@ -129,11 +135,17 @@ describe('useEmotions', () => {
     });
 
     it('fetches exercises for session', async () => {
+      const response = Promise.withResolvers<{ exercises: never[] }>();
+      mockGet.mockImplementation((url: string) =>
+        url.includes('/exercises') ? response.promise : Promise.resolve({ readings: [] })
+      );
+
       const { result } = await renderHook(() => useEmotions(sessionId), {
               wrapper: createWrapper(),
             });
 
       expect(result.current.isLoadingExercises).toBe(true);
+      response.resolve({ exercises: [] });
 
       await waitFor(() => {
         expect(result.current.isLoadingExercises).toBe(false);

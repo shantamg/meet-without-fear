@@ -89,10 +89,8 @@ describe('useMessages', () => {
 
   describe('useMessages hook', () => {
     it('fetches messages for a session', async () => {
-      mockGet.mockResolvedValueOnce({
-        messages: [mockMessage],
-        hasMore: false,
-      });
+      const response = Promise.withResolvers();
+      mockGet.mockReturnValueOnce(response.promise);
 
       const { result } = await renderHook(
               () => useMessages({ sessionId: 'session-123' }),
@@ -100,6 +98,10 @@ describe('useMessages', () => {
             );
 
       expect(result.current.isLoading).toBe(true);
+      response.resolve({
+        messages: [mockMessage],
+        hasMore: false,
+      });
 
       await waitFor(() => {
         expect(result.current.isLoading).toBe(false);

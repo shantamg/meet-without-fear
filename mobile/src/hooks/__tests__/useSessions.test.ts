@@ -91,17 +91,19 @@ describe('useSessions', () => {
 
   describe('useSessions hook', () => {
     it('fetches sessions list successfully', async () => {
-      mockGet.mockResolvedValueOnce({
-        items: [mockSessionSummary],
-        hasMore: false,
-        cursor: null,
-      });
+      const response = Promise.withResolvers();
+      mockGet.mockReturnValueOnce(response.promise);
 
       const { result } = await renderHook(() => useSessions(), {
               wrapper: createWrapper(),
             });
 
       expect(result.current.isLoading).toBe(true);
+      response.resolve({
+        items: [mockSessionSummary],
+        hasMore: false,
+        cursor: null,
+      });
 
       await waitFor(() => {
         expect(result.current.isLoading).toBe(false);
@@ -169,13 +171,15 @@ describe('useSessions', () => {
 
   describe('useSession hook', () => {
     it('fetches single session by ID', async () => {
-      mockGet.mockResolvedValueOnce({ session: mockSessionDetail });
+      const response = Promise.withResolvers();
+      mockGet.mockReturnValueOnce(response.promise);
 
       const { result } = await renderHook(() => useSession('session-123'), {
               wrapper: createWrapper(),
             });
 
       expect(result.current.isLoading).toBe(true);
+      response.resolve({ session: mockSessionDetail });
 
       await waitFor(() => {
         expect(result.current.isLoading).toBe(false);

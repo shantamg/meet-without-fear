@@ -83,13 +83,15 @@ describe('useProfile', () => {
 
   describe('useProfile hook', () => {
     it('fetches user profile successfully', async () => {
-      mockGet.mockResolvedValueOnce(mockProfile);
+      const response = Promise.withResolvers();
+      mockGet.mockReturnValueOnce(response.promise);
 
       const { result } = await renderHook(() => useProfile(), {
               wrapper: createWrapper(),
             });
 
       expect(result.current.isLoading).toBe(true);
+      response.resolve(mockProfile);
 
       await waitFor(() => {
         expect(result.current.isSuccess).toBe(true);
