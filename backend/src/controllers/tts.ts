@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { logger } from '../lib/logger';
-import { knownLabel } from '../lib/log-redaction';
+import { errorForLog, knownLabel } from '../lib/log-redaction';
 
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
 
@@ -114,10 +114,7 @@ export const streamTTS = async (req: Request, res: Response): Promise<void | Res
     }
 
   } catch (error) {
-    logger.error('[TTS] Error streaming audio', {
-      error: error instanceof Error ? error.message : String(error),
-      stack: error instanceof Error ? error.stack : undefined,
-    });
+    logger.error('[TTS] Error streaming audio', errorForLog(error));
     if (!res.headersSent) {
       res.status(500).json({ error: 'Internal server error processing TTS' });
     }

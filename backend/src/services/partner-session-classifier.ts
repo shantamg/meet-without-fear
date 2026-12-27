@@ -15,6 +15,7 @@
 import { randomUUID } from 'crypto';
 import { getHaikuJson, BrainActivityCallType } from '../lib/bedrock';
 import { logger } from '../lib/logger';
+import { safeCount } from '../lib/log-redaction';
 import { withHaikuCircuitBreaker } from '../utils/circuit-breaker';
 import { prisma } from '../lib/prisma';
 import { embedSessionContent } from './embedding';
@@ -562,7 +563,7 @@ Output only valid JSON.`;
       const existingFactsWithIds = input.existingFactsWithIds || [];
       factsToSave = applyFactUpdates(existingFactsWithIds, normalized.factUpdates);
       logger.info(`${logPrefix} Diff-based classification complete:`, {
-        topicContextLength: normalized.topicContext?.length ?? 0,
+        topicContextLength: safeCount(normalized.topicContext ?? ''),
         upsertCount: normalized.factUpdates.upsert.length,
         deleteCount: normalized.factUpdates.delete.length,
         resultingFactsCount: factsToSave.length,
@@ -572,7 +573,7 @@ Output only valid JSON.`;
       // Assign IDs to facts for future diff-based updates
       factsToSave = ensureFactIds(normalized.notableFacts);
       logger.info(`${logPrefix} Legacy classification complete:`, {
-        topicContextLength: normalized.topicContext?.length ?? 0,
+        topicContextLength: safeCount(normalized.topicContext ?? ''),
         factsCount: factsToSave.length,
       });
     }

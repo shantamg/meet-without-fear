@@ -7,6 +7,7 @@
 
 import { getHaikuJson } from '../lib/bedrock';
 import { logger } from '../lib/logger';
+import { safeCount } from '../lib/log-redaction';
 import { validateMemory } from './memory-validator';
 import type {
   MemoryCategory,
@@ -167,7 +168,7 @@ Note: This memory will apply globally to all sessions.`;
       reasoning: response.reasoning || '',
     };
 
-    logger.info(`${logPrefix} Successfully formatted memory:`, { category, contentLength: suggestion.content.length });
+    logger.info(`${logPrefix} Successfully formatted memory:`, { category, contentLength: safeCount(suggestion.content) });
 
     return {
       valid: true,
@@ -302,7 +303,7 @@ Apply the requested changes while keeping the memory clear and concise.`;
     }
 
     logger.info(`${logPrefix} Successfully processed update:`, {
-      updatedContentLength: response.updatedContent.length,
+      updatedContentLength: safeCount(response.updatedContent),
       updatedCategory,
     });
 

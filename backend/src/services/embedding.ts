@@ -11,6 +11,7 @@
  */
 
 import { logger } from '../lib/logger';
+import { safeCount } from '../lib/log-redaction';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { getEmbedding } from '../lib/bedrock';
@@ -226,7 +227,7 @@ export async function searchSessionContent(
   threshold: number = 0.5,
   turnId?: string
 ): Promise<SessionContentMatch[]> {
-  logger.info('[Embedding] searchSessionContent', { queryLength: queryText.length });
+  logger.info('[Embedding] searchSessionContent', { queryLength: safeCount(queryText) });
 
   const queryEmbedding = await getEmbedding(queryText, { turnId });
   if (!queryEmbedding) {
@@ -389,7 +390,7 @@ export async function searchInnerWorkSessionContent(
   similarity: number;
   isLinked: boolean;
 }>> {
-  logger.info('[Embedding] searchInnerWorkSessionContent', { queryLength: queryText.length });
+  logger.info('[Embedding] searchInnerWorkSessionContent', { queryLength: safeCount(queryText) });
 
   const queryEmbedding = await getEmbedding(queryText, { turnId, sessionId });
   if (!queryEmbedding) {
@@ -514,7 +515,7 @@ export async function searchTakeaways(
   threshold: number = 0.5,
   turnId?: string,
 ): Promise<TakeawaySearchMatch[]> {
-  logger.info('[Embedding] searchTakeaways', { queryLength: queryText.length });
+  logger.info('[Embedding] searchTakeaways', { queryLength: safeCount(queryText) });
 
   const queryEmbedding = await getEmbedding(queryText, { turnId });
   if (!queryEmbedding) {
@@ -713,7 +714,7 @@ export async function findRelevantSessions(
   limit: number = 3,
   turnId?: string
 ): Promise<SimilarSession[]> {
-  logger.info('[Embedding] findRelevantSessions', { queryLength: userMessage.length });
+  logger.info('[Embedding] findRelevantSessions', { queryLength: safeCount(userMessage) });
 
   // First try vector search
   const vectorResults = await findSimilarSessions(userId, userMessage, limit, 0.5, turnId);

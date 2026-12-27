@@ -53,6 +53,7 @@ it.each([
   ['a path no route matches', `/api/v1/nothing/${MARKER}`, 404, 'unmatched'],
   ['a query value', `/api/v1/people?sortBy=${MARKER}`, 200, '/api/v1/people'],
   ['a search', `/api/v1/knowledge-base/search?q=${MARKER}`, undefined, '/api/v1/knowledge-base/search'],
+  ['a search whose "length" is text', `/api/v1/knowledge-base/search?q[length]=${MARKER}`, undefined, '/api/v1/knowledge-base/search'],
 ])('%s is logged without its content', async (_label, path, status, logged) => {
   if (status === 500) find.mockRejectedValue(new Error('connection refused'));
   else find.mockResolvedValue([]);

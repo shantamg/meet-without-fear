@@ -36,24 +36,27 @@ import { getHaikuJson, getSonnetResponse, getSonnetStreamingResponse } from '../
 import { logger } from '../lib/logger';
 import { captureLogs } from '../testing/log-capture';
 import { confirmTopicFrame } from '../controllers/topic-frame';
-import { redactErrorText } from '../lib/log-redaction';
+import { errorForLog, redactErrorText, safeCount } from '../lib/log-redaction';
 import { errorHandler } from '../middleware/errors';
 import { runBackgroundClassifier } from '../services/background-classifier';
 import { detectCrisis } from '../services/crisis-detector';
 import { handleDispatch } from '../services/dispatch-handler';
 import * as embedding from '../services/embedding';
+import * as empathyStatus from '../services/empathy-status';
 import { classifyEmpathyValidationReply } from '../services/empathy-reply-classifier';
+import { consolidateGlobalFacts } from '../services/global-memory';
 import { sanitizeForPrompt } from '../services/input-sanitizer';
 import { detectMemoryIntent } from '../services/memory-detector';
 import { formatMemoryRequest, processMemoryUpdate } from '../services/memory-formatter';
 import { runPartnerSessionClassifier } from '../services/partner-session-classifier';
 import { analyzeEmpathyGap, getSonnetJson } from '../services/reconciler/analysis';
-import { generatePostShareContinuation } from '../services/reconciler/sharing';
+import { generatePostShareContinuation, respondToShareSuggestion } from '../services/reconciler/sharing';
 import { validateRetrievalPlan } from '../services/retrieval-planner';
 import { StreamTagSanitizer } from '../services/stream-tag-sanitizer';
-import { runReconcilerForDirection } from '../services/reconciler/state';
+import { checkAndRevealBothIfReady, runReconcilerForDirection } from '../services/reconciler/state';
 import { getStage4State } from '../services/stage4-state';
 import { applyStage4WalkthroughAction, persistTurnState } from '../services/stream-turn-actions';
+import { scheduleStreamTurnBackgroundJobs } from '../services/stream-turn-background';
 import { runStreamTurnModel } from '../services/stream-turn-model';
 import { resolveStreamTurn } from '../services/stream-turn-resolution';
 import { detectRecurringTheme } from '../services/theme-detector';
@@ -336,6 +339,131 @@ describe('fields the model fills in with something other than what was asked for
     expect(await logs.text()).toContain('Reconciler analysis saved');
     await expectLoggedWithoutContent();
   });
+});
+
+describe('counts of values that are not the string or list they were cast to', () => {
+  const malformed: Array<[string, unknown]> = [
+    ['an object with a text length', { length: MARKER }],
+    ['a nested object', { length: { length: MARKER }, inner: [MARKER] }],
+    ['a number', 7],
+    ['null', null],
+  ];
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it.each(malformed)('safeCount: %s', (_label, value) => expect(safeCount(value)).toBe('invalid'));
+  it('safeCount: a real string and a real list', () => expect([safeCount('abc'), safeCount([1, 2])]).toEqual([3, 2]));
+
+  it.each(malformed)('empathy gap analysis: missedFeelings and themes: %s', async (_label, value) => {
+    db.reconcilerResult.findFirst.mockResolvedValue(null);
+    db.reconcilerResult.create.mockResolvedValue({});
+    sonnet.mockResolvedValue(JSON.stringify({
+      alignment: { score: 1, summary: '', correctlyIdentified: [] },
+      gaps: { severity: 'none', summary: '', missedFeelings: value, misattributions: [], mostImportantGap: null },
+      recommendation: { action: 'PROCEED', rationale: '', sharingWouldHelp: false, suggestedShareFocus: null },
+    }));
+    const input = { sessionId: 's1', guesser: { id: 'a', name: 'A' }, subject: { id: 'b', name: 'B' }, empathyStatement: 'x' };
+    await analyzeEmpathyGap({ ...input, witnessingContent: { userMessages: 'x', themes: [] } }).catch(() => undefined);
+    expect(await logs.text()).toContain('AI analysis complete');
+    await analyzeEmpathyGap({ ...input, witnessingContent: { userMessages: 'x', themes: value as never } }).catch(() => undefined);
+    await expectLoggedWithoutContent();
+  });
+
+  it.each(malformed)('reconciler for one direction: themes extracted by the model: %s', async (_label, value) => {
+    const breaker = await import('../services/reconciler/circuit-breaker');
+    jest.spyOn(breaker, 'checkAttempts').mockResolvedValue({ shouldSkipReconciler: false, attempts: 0 } as never);
+    db.user.findUnique.mockResolvedValue({ id: 'u', name: 'A', firstName: 'A' });
+    db.empathyAttempt.findFirst.mockResolvedValue({ content: 'x', sharedAt: new Date() });
+    db.message.findMany.mockResolvedValue([{ content: 'x', extractedEmotions: [] }]);
+    haiku.mockResolvedValue({ themes: value });
+    await runReconcilerForDirection('s', 'a', 'b').catch(() => undefined);
+    expect(await logs.text()).toContain('Found subject witnessing content');
+    await expectLoggedWithoutContent();
+  });
+
+  it.each(malformed)('partner classification and its background job: topicContext: %s', async (_label, value) => {
+    db.userVessel.updateMany.mockResolvedValue({ count: 1 });
+    db.userVessel.findUnique.mockResolvedValue(null);
+    const input = { userMessage: 'x', conversationHistory: [], sessionId: 's', userId: 'u', turnId: 't' };
+    haiku.mockResolvedValue({ topicContext: value, upsert: [{ category: 'People', fact: 'x' }], delete: [] });
+    await runPartnerSessionClassifier(input);
+    haiku.mockResolvedValue({ topicContext: value, notableFacts: [{ category: 'People', fact: 'x' }] });
+    await runPartnerSessionClassifier(input);
+    scheduleStreamTurnBackgroundJobs({
+      requestId: 'r', sessionId: 's', userId: 'u', turnId: 't', isDispatchMessage: false, content: 'x', history: [], partnerName: 'B',
+    });
+    await settle();
+    const text = await logs.text();
+    expect(text).toContain('Diff-based classification complete');
+    expect(text).toContain('Legacy classification complete');
+    expect(text).toContain('Classification finished');
+    await expectLoggedWithoutContent();
+  });
+
+  it.each(malformed)('memory detection: suggestedContent: %s', async (_label, value) => {
+    haiku.mockResolvedValue({
+      hasMemoryIntent: true, suggestions: [{ suggestedContent: value, category: 'PREFERENCE', confidence: 'high' }],
+    });
+    await detectMemoryIntent('please remember this', 's1', 't1');
+    expect(await logs.text()).toContain('Detection result');
+    await expectLoggedWithoutContent();
+  });
+
+  it.each(malformed)('memory formatting and update: content: %s', async (_label, value) => {
+    haiku.mockResolvedValue({ valid: true, content: value, updatedContent: value, category: 'PREFERENCE' });
+    await formatMemoryRequest('remember this');
+    await processMemoryUpdate('old', 'PREFERENCE' as never, 'change it');
+    await expectLoggedWithoutContent();
+  });
+
+  it.each(malformed)('embedding searches: query: %s', async (_label, value) => {
+    await embedding.searchSessionContent('u1', value as never);
+    await embedding.searchInnerWorkSessionContent('u1', value as never);
+    await embedding.searchTakeaways('u1', value as never);
+    await embedding.findRelevantSessions('u1', value as never);
+    await expectLoggedWithoutContent();
+  });
+
+  it.each(malformed)('refined share suggestion: refinedContent: %s', async (_label, value) => {
+    db.reconcilerShareOffer.findFirst.mockResolvedValue({
+      id: 'o', status: 'OFFERED', suggestedContent: 'x',
+      result: { guesserId: 'a', guesserName: 'A', subjectName: 'B', gapSeverity: 'none', gapSummary: '', missedFeelings: [] },
+    });
+    sonnet.mockResolvedValue(JSON.stringify({ refinedContent: value }));
+    await respondToShareSuggestion('s', 'u', { action: 'refine', refinedContent: 'shorter' }).catch(() => undefined);
+    expect(await logs.text()).toMatch(/Refined suggestion generated|AI failed to refine/);
+    await expectLoggedWithoutContent();
+  });
+
+  it.each(malformed)('global memory: stored facts: %s', async (_label, value) => {
+    db.user.findUnique.mockResolvedValue({ globalFacts: { facts: value } });
+    db.userVessel.findUnique.mockResolvedValue({ notableFacts: Array(60).fill({ category: 'People', fact: 'x' }) });
+    haiku.mockResolvedValue(null);
+    await consolidateGlobalFacts('u', 's', 't');
+    await expectLoggedWithoutContent();
+  });
+});
+
+describe('errors reported in a plain field', () => {
+  it('a failed reveal message is logged by class and code', async () => {
+    db.user.findMany.mockRejectedValue(
+      Object.assign(new Error(`create failed for ${MARKER}`), { name: 'PrismaClientKnownRequestError', code: 'P2002' }));
+    jest.spyOn(empathyStatus, 'buildEmpathyExchangeStatusForBothUsers').mockResolvedValue({} as never);
+    const attempts = [{ sourceUserId: 'a', status: 'READY' }, { sourceUserId: 'b', status: 'READY' }];
+    const tx = { empathyAttempt: { findMany: jest.fn().mockResolvedValue(attempts), updateMany: jest.fn() } };
+    (prisma as unknown as { $transaction: unknown }).$transaction = jest.fn((run) => run(tx));
+    await checkAndRevealBothIfReady('s');
+    const text = await logs.text();
+    expect(text).toMatch(/Failed to create reveal quality messages.*PrismaClientKnownRequestError.*P2002/);
+    expect(text).not.toContain(MARKER);
+  });
+
+  it.each<[string, unknown, object]>([
+    ['a made-up name and code', { name: MARKER, code: MARKER }, { errorClass: 'unrecognized' }],
+    ['a name that throws', { get name() { throw new Error(MARKER); } }, { errorClass: 'unrecognized' }],
+    ['null', null, { errorClass: 'unrecognized' }],
+    ['a string', MARKER, { errorClass: 'unrecognized' }],
+    ['an ordinary error', new TypeError(MARKER), { errorClass: 'TypeError' }],
+  ])('errorForLog: %s', (_label, error, expected) => expect(errorForLog(error)).toEqual(expected));
 });
 
 describe('reconciler outcome for one direction', () => {

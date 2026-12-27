@@ -8,6 +8,7 @@
 
 import { getHaikuJson } from '../lib/bedrock';
 import { logger } from '../lib/logger';
+import { safeCount } from '../lib/log-redaction';
 import { withHaikuCircuitBreaker, HAIKU_TIMEOUT_MS } from '../utils/circuit-breaker';
 import type { MemoryDetectionResult, MemoryCategory } from 'shared';
 import { BrainActivityCallType } from '@prisma/client';
@@ -240,7 +241,7 @@ Output only valid JSON with no markdown formatting or extra text.`;
     suggestionCount: result.suggestions.length,
     suggestions: result.suggestions.map(s => ({
       category: s.category,
-      contentLength: s.suggestedContent.length,
+      contentLength: safeCount(s.suggestedContent),
       confidence: s.confidence,
     })),
   });

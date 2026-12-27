@@ -7,6 +7,7 @@
 
 import { prisma } from '../../lib/prisma';
 import { logger } from '../../lib/logger';
+import { errorForLog, knownLabel, safeCount } from '../../lib/log-redaction';
 import { EmpathyStatus, MessageRole } from '@meet-without-fear/shared';
 import type { Prisma } from '@prisma/client';
 import { publishMessageAIResponse } from '../realtime';
@@ -37,6 +38,7 @@ import {
   getEmpathyData,
   getWitnessingContent,
   analyzeEmpathyGap,
+  GAP_SEVERITIES,
   outcomeForLog,
 } from './analysis';
 import { checkAttempts, hasContextAlreadyBeenShared, markResultHandledAlreadyShared } from './circuit-breaker';
@@ -233,7 +235,7 @@ export async function runReconcilerForDirection(
     logger.error('Subject has no Stage 1 content', { subjectId: subjectInfo.id, sessionId });
     throw new Error('Subject has no Stage 1 content');
   }
-  logger.debug('Found subject witnessing content', { themes: witnessingContent.themes.length, chars: witnessingContent.userMessages.length });
+  logger.debug('Found subject witnessing content', { themes: safeCount(witnessingContent.themes), chars: witnessingContent.userMessages.length });
 
   // Run the analysis
   const result = await analyzeEmpathyGap({
@@ -538,12 +540,12 @@ export async function checkAndRevealBothIfReady(sessionId: string): Promise<bool
           {}
         );
 
-        logger.debug('Created reveal quality message', { subjectId, gapSeverity: result?.gapSeverity ?? 'unknown' });
+        logger.debug('Created reveal quality message', { subjectId, gapSeverity: knownLabel(result?.gapSeverity, GAP_SEVERITIES) });
       }
     }
   } catch (err) {
     // Not critical — don't block the reveal flow
-    logger.warn('Failed to create reveal quality messages', { error: (err as Error).message });
+    logger.warn('Failed to create reveal quality messages', errorForLog(err));
   }
 
   logger.info('Both empathy attempts revealed and notifications sent', { sessionId });

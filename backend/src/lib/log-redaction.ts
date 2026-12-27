@@ -46,6 +46,33 @@ export function knownLabel(value: unknown, known: readonly string[]): string {
   return known.includes(value as string) ? (value as string) : 'unrecognized';
 }
 
+/**
+ * The length of a real string or array. Model output and unvalidated JSON are
+ * only cast to a type, so a "string" may be an object whose `length` is text.
+ */
+export function safeCount(value: unknown): number | 'invalid' {
+  return typeof value === 'string' || Array.isArray(value) ? value.length : 'invalid';
+}
+
+const KNOWN_ERROR_CLASSES = [
+  'Error', 'TypeError', 'RangeError', 'SyntaxError', 'AbortError', 'TimeoutError', 'AppError', 'ZodError',
+  'PrismaClientKnownRequestError', 'PrismaClientUnknownRequestError', 'PrismaClientValidationError',
+  'PrismaClientInitializationError', 'PrismaClientRustPanicError',
+];
+
+/** What to log in a plain field about an error whose text may quote data. Never throws. */
+export function errorForLog(error: unknown): { errorClass: string; errorCode?: string } {
+  try {
+    const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown };
+    return {
+      errorClass: knownLabel(name, KNOWN_ERROR_CLASSES),
+      ...(typeof code === 'string' && /^P\d{4}$/.test(code) && { errorCode: code }), // Prisma's codes
+    };
+  } catch {
+    return { errorClass: 'unrecognized' };
+  }
+}
+
 /** False for a value that throws when put into a string. */
 export function isPrintable(value: unknown): boolean {
   try {

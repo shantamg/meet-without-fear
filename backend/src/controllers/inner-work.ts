@@ -16,6 +16,7 @@
 import { Request, Response } from 'express';
 import crypto from 'crypto';
 import { logger } from '../lib/logger';
+import { safeCount } from '../lib/log-redaction';
 import { prisma } from '../lib/prisma';
 import { distillSession } from '../services/distillation';
 import { getUser, AuthUser } from '../middleware/auth';
@@ -890,7 +891,7 @@ export const sendInnerWorkMessage = asyncHandler(
           memorySuggestion = memoryResult.suggestions[0];
           logger.info(`[Inner Thoughts] Memory suggestion detected:`, {
             category: memorySuggestion.category,
-            contentLength: memorySuggestion.suggestedContent.length,
+            contentLength: safeCount(memorySuggestion.suggestedContent),
             confidence: memorySuggestion.confidence,
           });
         } else {

@@ -7,7 +7,7 @@
 
 import { prisma } from '../../lib/prisma';
 import { logger } from '../../lib/logger';
-import { knownLabel } from '../../lib/log-redaction';
+import { knownLabel, safeCount } from '../../lib/log-redaction';
 import { getSonnetResponse, getHaikuJson, BrainActivityCallType } from '../../lib/bedrock';
 import { getCurrentUserId } from '../../lib/request-context';
 import {
@@ -461,11 +461,13 @@ export function getDefaultReconcilerResult(): ReconcilerResult {
 // Core Analysis Function
 // ============================================================================
 
+export const GAP_SEVERITIES = ['none', 'minor', 'moderate', 'significant'];
+
 /** The analysis is model output cast to a type, so each field is checked before it is logged. */
 export function outcomeForLog({ alignment, gaps, recommendation }: ReconcilerResult) {
   return {
     alignmentScore: typeof alignment.score === 'number' ? alignment.score : null,
-    gapSeverity: knownLabel(gaps.severity, ['none', 'minor', 'moderate', 'significant']),
+    gapSeverity: knownLabel(gaps.severity, GAP_SEVERITIES),
     action: knownLabel(recommendation.action, ['PROCEED', 'OFFER_OPTIONAL', 'OFFER_SHARING']),
   };
 }
@@ -480,7 +482,7 @@ export async function analyzeEmpathyGap(
     guesserId: input.guesser.id,
     subjectId: input.subject.id,
     empathyLength: input.empathyStatement.length,
-    themeCount: input.witnessingContent.themes.length,
+    themeCount: safeCount(input.witnessingContent.themes),
   });
 
   // Check if we already have a result for this direction
@@ -544,7 +546,7 @@ export async function analyzeEmpathyGap(
 
   logger.info('AI analysis complete', {
     ...outcomeForLog(result),
-    missedFeelings: result.gaps.missedFeelings.length,
+    missedFeelings: safeCount(result.gaps.missedFeelings),
   });
 
   // Generate abstract guidance for refinement (doesn't expose partner's specific content)

@@ -528,7 +528,7 @@ describe('Inner Thoughts API', () => {
       });
     });
 
-    it('does not log the suggested memory', async () => {
+    it.each(['zqx-private-words', { length: 'zqx-private-words' }, 7, null])('does not log the suggested memory (%j)', async (suggestedContent) => {
       (prisma.innerWorkSession.findFirst as jest.Mock).mockResolvedValue({
         ...mockSession,
         messages: [1, 2, 3].map((n) => ({ id: `m${n}`, role: 'USER', content: 'x', timestamp: new Date() })),
@@ -540,7 +540,7 @@ describe('Inner Thoughts API', () => {
       (bedrock.getSonnetResponse as jest.Mock).mockResolvedValue('{"response": "ok"}');
       (detectMemoryIntent as jest.Mock).mockResolvedValueOnce({
         hasMemoryIntent: true,
-        suggestions: [{ category: 'PREFERENCE', suggestedContent: 'zqx-private-words', confidence: 'high', evidence: '' }],
+        suggestions: [{ category: 'PREFERENCE', suggestedContent, confidence: 'high', evidence: '' }],
       });
       const logs = captureLogs();
       try {

@@ -15,6 +15,7 @@
  */
 
 import { logger } from '../lib/logger';
+import { safeCount } from '../lib/log-redaction';
 import { prisma } from '../lib/prisma';
 import { isMockLLMEnabled } from '../lib/bedrock';
 import { embedSessionContent } from './embedding';
@@ -102,7 +103,7 @@ export function scheduleStreamTurnBackgroundJobs(params: StreamTurnBackgroundPar
 
       logger.info(`[sendMessageStream:${requestId}] ✅ Classification finished:`, {
         factsCount: result?.notableFacts?.length ?? 0,
-        topicContextLength: result?.topicContext?.length ?? 0,
+        topicContextLength: safeCount(result?.topicContext ?? ''),
       });
     } catch (err) {
       logger.error(`[sendMessageStream:${requestId}] ❌ Classification failed:`, err);

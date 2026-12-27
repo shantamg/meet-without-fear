@@ -11,6 +11,7 @@
 
 import { getHaikuJson, BrainActivityCallType } from '../lib/bedrock';
 import { logger } from '../lib/logger';
+import { safeCount } from '../lib/log-redaction';
 import { prisma } from '../lib/prisma';
 import { withHaikuCircuitBreaker } from '../utils/circuit-breaker';
 
@@ -166,7 +167,7 @@ export async function consolidateGlobalFacts(
     if (totalFacts <= MAX_GLOBAL_FACTS) {
       // Simple merge - no AI needed
       consolidatedFacts = [...existingGlobalFacts, ...sessionFacts];
-      logger.info(`${logPrefix} Simple merge (${totalFacts} facts, no AI needed)`);
+      logger.info(`${logPrefix} Simple merge (${safeCount(consolidatedFacts)} facts, no AI needed)`);
     } else {
       // Use Haiku to consolidate
       const systemPrompt = `You consolidate user facts into a unified profile. Output valid JSON only.`;
@@ -193,7 +194,7 @@ export async function consolidateGlobalFacts(
         consolidatedFacts = existingGlobalFacts;
       } else {
         consolidatedFacts = normalizeConsolidationResult(result);
-        logger.info(`${logPrefix} Haiku consolidated ${totalFacts} -> ${consolidatedFacts.length} facts`);
+        logger.info(`${logPrefix} Haiku consolidated ${safeCount(existingGlobalFacts)} global + ${safeCount(sessionFacts)} session -> ${consolidatedFacts.length} facts`);
       }
     }
 
@@ -221,7 +222,7 @@ export async function consolidateGlobalFacts(
       },
     });
 
-    logger.info(`${logPrefix} Saved ${consolidatedFacts.length} global facts for user ${userId}`);
+    logger.info(`${logPrefix} Saved ${safeCount(consolidatedFacts)} global facts for user ${userId}`);
     return globalFacts;
   } catch (error) {
     logger.error(`${logPrefix} Failed to consolidate global facts:`, error);

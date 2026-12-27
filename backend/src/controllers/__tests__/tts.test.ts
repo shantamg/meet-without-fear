@@ -312,7 +312,7 @@ describe('streamTTS controller', () => {
   describe('error handling', () => {
     it('logs structured error and returns 500 when fetch throws', async () => {
       streamTTS = await loadController();
-      global.fetch = jest.fn().mockRejectedValue(new Error('Network failure'));
+      global.fetch = jest.fn().mockRejectedValue(new TypeError('Network failure for zqx-private-words'));
       const { req, res, statusMock, jsonMock } = createMockReqRes();
 
       await streamTTS(req, res);
@@ -321,8 +321,9 @@ describe('streamTTS controller', () => {
       expect(jsonMock).toHaveBeenCalledWith({ error: 'Internal server error processing TTS' });
       expect(mockLogger.error).toHaveBeenCalledWith(
         '[TTS] Error streaming audio',
-        expect.objectContaining({ error: 'Network failure' }),
+        { errorClass: 'TypeError' },
       );
+      expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain('zqx-private-words');
     });
 
     it('includes structured context in error logs', async () => {

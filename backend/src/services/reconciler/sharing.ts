@@ -7,6 +7,7 @@
 
 import { prisma } from '../../lib/prisma';
 import { logger } from '../../lib/logger';
+import { safeCount } from '../../lib/log-redaction';
 import { EmpathyStatus, MessageRole } from '@meet-without-fear/shared';
 import type { Prisma } from '@prisma/client';
 import { getSonnetResponse } from '../../lib/bedrock';
@@ -662,7 +663,7 @@ Respond in JSON:
     return null;
   }
 
-  logger.debug('Refined suggestion generated', { contentLength: response.refinedContent.length });
+  logger.debug('Refined suggestion generated', { contentLength: safeCount(response.refinedContent) });
   return response.refinedContent;
 }
 
