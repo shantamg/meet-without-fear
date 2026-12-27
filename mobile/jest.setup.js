@@ -727,3 +727,10 @@ require('@tanstack/react-query').timeoutManager.setTimeoutProvider({
   },
   clearInterval: (timer) => clearInterval(timer),
 });
+
+// React Native loads a component on first use. Without a Jest cache, compiling these takes seconds, enough to time out the
+// first test that renders. So component tests load them here, before any test's clock starts.
+if (expect.getState().testPath.endsWith('.tsx')) {
+  const { ActivityIndicator, Animated, FlatList, Pressable, ScrollView, TextInput, TouchableOpacity } = require('react-native');
+  void [ActivityIndicator, Animated.View, FlatList, Pressable, ScrollView, TextInput, TouchableOpacity];
+}
