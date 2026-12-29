@@ -10,6 +10,7 @@
 // ============================================================================
 
 import { logger } from '../lib/logger';
+import { errorClass } from '../types/turn-trace';
 
 export interface ExtractJsonOptions {
   /** Whether to log parsing attempts for debugging */
@@ -72,7 +73,7 @@ function parseCleanJson(jsonStr: string): unknown {
   // Step 2: Handle other common LLM quirks
   cleanedJson = cleanedJson
     .replace(/:\s*undefined\b/g, ': null')
-    .replace(/,\s*}/g, '}')  // Remove trailing commas before }
+    .replace(/,\s*}/g, '}') // Remove trailing commas before }
     .replace(/,\s*]/g, ']'); // Remove trailing commas before ]
   return JSON.parse(cleanedJson);
 }
@@ -90,14 +91,11 @@ function parseCleanJson(jsonStr: string): unknown {
  * @param options - Extraction options
  * @returns Parsed JSON object or throws error
  */
-export function extractJsonFromResponse(
-  response: string,
-  options: ExtractJsonOptions = {}
-): unknown {
+export function extractJsonFromResponse(response: string, options: ExtractJsonOptions = {}): unknown {
   const { debug = false } = options;
 
   if (debug) {
-    logger.info('[JSON Extractor] Raw response:', response);
+    logger.info('[JSON Extractor] Response', { length: response.length });
   }
 
   // Strategy 1: Extract JSON from code blocks (case-insensitive, optional language tag)
@@ -108,7 +106,7 @@ export function extractJsonFromResponse(
       if (debug) logger.info('[JSON Extractor] Extracted from code block');
       return result;
     } catch (e) {
-      if (debug) logger.info('[JSON Extractor] Code block parse failed:', e);
+      if (debug) logger.info('[JSON Extractor] Code block parse failed', { error: errorClass(e) });
     }
   }
 
@@ -125,7 +123,7 @@ export function extractJsonFromResponse(
         if (debug) logger.info('[JSON Extractor] Extracted from truncated code block');
         return result;
       } catch (e) {
-        if (debug) logger.info('[JSON Extractor] Truncated code block parse failed:', e);
+        if (debug) logger.info('[JSON Extractor] Truncated code block parse failed', { error: errorClass(e) });
       }
     }
   }
@@ -138,7 +136,7 @@ export function extractJsonFromResponse(
       if (debug) logger.info('[JSON Extractor] Extracted raw JSON object');
       return result;
     } catch (e) {
-      if (debug) logger.info('[JSON Extractor] Object parse failed:', e);
+      if (debug) logger.info('[JSON Extractor] Object parse failed', { error: errorClass(e) });
     }
   }
 
@@ -150,7 +148,7 @@ export function extractJsonFromResponse(
       if (debug) logger.info('[JSON Extractor] Extracted raw JSON array');
       return result;
     } catch (e) {
-      if (debug) logger.info('[JSON Extractor] Array parse failed:', e);
+      if (debug) logger.info('[JSON Extractor] Array parse failed', { error: errorClass(e) });
     }
   }
 
@@ -166,25 +164,23 @@ export function extractJsonFromResponse(
     if (debug) logger.info('[JSON Extractor] Parsed cleaned full response');
     return result;
   } catch (error) {
-    if (debug) logger.info('[JSON Extractor] Full response parse failed:', error);
+    if (debug) logger.info('[JSON Extractor] Full response parse failed', { error: errorClass(error) });
   }
 
-  throw new Error(`Failed to extract JSON from LLM response: ${response.substring(0, 200)}...`);
+  // The reply's length only (AR3-1): this error is logged, and an error-level log reaches Sentry. The text is the
+  // model's, written about the user's words.
+  throw new Error(`Failed to extract JSON from LLM response (${response.length} chars)`);
 }
 
 /**
  * Safely extract JSON with a fallback value.
  * Never throws - returns fallback on any error.
  */
-export function extractJsonSafe<T>(
-  response: string,
-  fallback: T,
-  options: ExtractJsonOptions = {}
-): T {
+export function extractJsonSafe<T>(response: string, fallback: T, options: ExtractJsonOptions = {}): T {
   try {
     return extractJsonFromResponse(response, options) as T;
   } catch (error) {
-    logger.warn('[JSON Extractor] Using fallback:', error);
+    logger.warn('[JSON Extractor] Using fallback', { error: errorClass(error) });
     return fallback;
   }
 }
@@ -192,4 +188,3 @@ export function extractJsonSafe<T>(
 // ============================================================================
 // Typed Extraction Helpers
 // ============================================================================
-

@@ -13,7 +13,12 @@
 // Mocks — must be declared before imports
 // ============================================================================
 
-jest.mock('../../lib/prisma');
+// TS-12: no Prisma mock. The orchestrator's two database touch points are
+// service modules — the user's memory preferences (user-settings) and the
+// turn-trace merge (brain-service, the job's writer) — mocked at that seam.
+jest.mock('../user-settings', () => ({
+  readPreferences: jest.fn(),
+}));
 jest.mock('../../lib/bedrock');
 jest.mock('../realtime', () => ({
   publishContextUpdated: jest.fn().mockResolvedValue(undefined),
@@ -24,6 +29,7 @@ jest.mock('../brain-service', () => ({
     startActivity: jest.fn().mockResolvedValue({ id: 'mock-activity-id' }),
     completeActivity: jest.fn().mockResolvedValue(undefined),
     failActivity: jest.fn().mockResolvedValue(undefined),
+    mergeTurnTrace: jest.fn().mockResolvedValue(undefined),
   },
   BrainActivityCallType: {
     ORCHESTRATED_RESPONSE: 'ORCHESTRATED_RESPONSE',
@@ -73,7 +79,7 @@ const mockContextBundle = {
     trend: 'unknown',
     notableShifts: [],
   },
-  stageContext: { stage: 1, gatesSatisfied: {} },
+  stageContext: { stage: 1, milestones: {} },
   userName: 'Alice',
   partnerName: 'Bob',
   intent: {
@@ -117,7 +123,12 @@ jest.mock('../dispatch-handler', () => ({
 
 import { orchestrateResponse, type OrchestratorContext } from '../ai-orchestrator';
 import { getModelCompletionWithTools } from '../../lib/bedrock';
-import { prisma } from '../../lib/prisma';
+import { readPreferences } from '../user-settings';
+import {
+  DEFAULT_MEMORY_PREFERENCES,
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  DEFAULT_PRIVACY_PREFERENCES,
+} from '@meet-without-fear/shared';
 import { publishContextUpdated } from '../realtime';
 import { handleDispatch } from '../dispatch-handler';
 
@@ -202,13 +213,11 @@ describe('AI Orchestrator', () => {
     jest.clearAllMocks();
 
     // Default: user has no special memory preferences
-    (prisma.user.findUnique as jest.Mock).mockResolvedValue({
-      id: 'user-1',
-      memoryPreferences: null,
+    (readPreferences as jest.Mock).mockResolvedValue({
+      memory: DEFAULT_MEMORY_PREFERENCES,
+      notifications: DEFAULT_NOTIFICATION_PREFERENCES,
+      privacy: DEFAULT_PRIVACY_PREFERENCES,
     });
-
-    // Default: brainActivity lookups for storeTurnTrace
-    (prisma.brainActivity.findFirst as jest.Mock).mockResolvedValue(null);
   });
 
   // --------------------------------------------------------------------------
@@ -325,7 +334,7 @@ Take a look at that framing when you're ready.`;
       expect(publishContextUpdated).toHaveBeenCalledWith(
         'session-1',
         'user-1',
-        expect.any(String) // assembledAt timestamp
+        expect.any(String), // assembledAt timestamp
       );
     });
 
@@ -444,9 +453,7 @@ Take a look at that framing when you're ready.`;
         });
       }
 
-      const result = await orchestrateResponse(
-        buildContext({ conversationHistory: longHistory, turnCount: 40 })
-      );
+      const result = await orchestrateResponse(buildContext({ conversationHistory: longHistory, turnCount: 40 }));
 
       expect(result.usedMock).toBe(false);
 
@@ -614,9 +621,7 @@ Take a look at that framing when you're ready.`;
     it('returns dispatched response when dispatch tag is present', async () => {
       mockGetModelCompletion.mockResolvedValue(DISPATCH_RESPONSE);
 
-      const result = await orchestrateResponse(
-        buildContext({ userMessage: 'How does this process work?' })
-      );
+      const result = await orchestrateResponse(buildContext({ userMessage: 'How does this process work?' }));
 
       expect(result.dispatchTag).toBe('EXPLAIN_PROCESS');
       expect(result.usedMock).toBe(false);
@@ -625,9 +630,7 @@ Take a look at that framing when you're ready.`;
     it('includes initial response for two-message dispatch flow', async () => {
       mockGetModelCompletion.mockResolvedValue(DISPATCH_RESPONSE_WITH_INITIAL);
 
-      const result = await orchestrateResponse(
-        buildContext({ userMessage: 'What happens in this process?' })
-      );
+      const result = await orchestrateResponse(buildContext({ userMessage: 'What happens in this process?' }));
 
       expect(result.dispatchTag).toBe('EXPLAIN_PROCESS');
       // The initial response (text outside dispatch tags) is returned
@@ -638,9 +641,7 @@ Take a look at that framing when you're ready.`;
     it('calls handleDispatch with the correct tag', async () => {
       mockGetModelCompletion.mockResolvedValue(DISPATCH_RESPONSE);
 
-      await orchestrateResponse(
-        buildContext({ userMessage: 'How does this process work?' })
-      );
+      await orchestrateResponse(buildContext({ userMessage: 'How does this process work?' }));
 
       expect(handleDispatch).toHaveBeenCalledWith(
         'EXPLAIN_PROCESS',
@@ -648,7 +649,7 @@ Take a look at that framing when you're ready.`;
           userMessage: 'How does this process work?',
           sessionId: 'session-1',
           turnId: 'session-1-1',
-        })
+        }),
       );
     });
 
@@ -710,5 +711,63 @@ Normal response text here.`;
 
       expect(options.callType).toBe('ORCHESTRATED_RESPONSE');
     });
+  });
+});
+
+// AR2-3 (review 2026-12-10): the safety block is added after the context is budgeted and measured, so neither the
+// logged context length nor the recorded rag size jumps on a crisis match (those lines carry the user and session
+// ids), and the budget can never trim the block away.
+describe('crisis block and context telemetry (AR2-3)', () => {
+  const { estimateContextSizes } = jest.requireMock('../llm-telemetry');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { logger } = require('../../lib/logger');
+
+  async function run(userMessage: string) {
+    jest.clearAllMocks();
+    const info = jest.spyOn(logger, 'info');
+    mockGetModelCompletion.mockResolvedValue(MICRO_TAG_RESPONSE);
+    await orchestrateResponse(buildContext({ userMessage }));
+    const sizes = (estimateContextSizes as jest.Mock).mock.calls.at(-1)[0];
+    const lengthLine = info.mock.calls.map(c => String(c[0])).find(m => m.includes('Context for injection'));
+    const sent = JSON.stringify(mockGetModelCompletion.mock.calls.at(-1));
+    info.mockRestore();
+    return { rag: sizes.rag, lengthLine, sent };
+  }
+
+  it('the logged length and the recorded rag size are the same with and without a match', async () => {
+    const ordinary = await run('We argued about the dishes again.');
+    const crisis = await run('Honestly some nights I want to kill myself.');
+    expect(ordinary.lengthLine).toBeDefined();
+    expect(crisis.lengthLine).toBe(ordinary.lengthLine);
+    expect(crisis.rag).toBe(ordinary.rag);
+  });
+
+  it('the model still gets the safety block', async () => {
+    const crisis = await run('Honestly some nights I want to kill myself.');
+    expect(crisis.sent).toContain('SAFETY ALERT');
+    expect(crisis.sent).toContain('988');
+  });
+});
+
+// AR3-3 (review round 3): the model's dispatch tag is its own classification of what the user wrote
+// (SAFETY_CONCERN: …). The orchestrator logs that a dispatch happened, never the tag.
+describe('dispatch tag in logs (AR3-3)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { logger } = require('../../lib/logger');
+
+  it.each([
+    ['handled', 'retry guidance'],
+    ['unhandled', null],
+  ])('a %s dispatch logs no tag', async (_label, dispatched) => {
+    jest.clearAllMocks();
+    const spies = ['info', 'warn', 'error', 'debug'].map(level => jest.spyOn(logger, level));
+    (handleDispatch as jest.Mock).mockResolvedValue(dispatched);
+    mockGetModelCompletion.mockResolvedValue(
+      '<thinking>t</thinking>\n<dispatch>SAFETY_CONCERN_SELF_HARM</dispatch>\nA visible reply.',
+    );
+    await orchestrateResponse(buildContext());
+    const logged = JSON.stringify(spies.flatMap(s => s.mock.calls));
+    spies.forEach(s => s.mockRestore());
+    expect(logged).not.toMatch(/SAFETY|SELF_HARM/);
   });
 });

@@ -1,19 +1,19 @@
 {
   "_comment": "Cross-doc canonical values. If any of these change, search for occurrences across docs/ and update them together. Updated irregularly; not the source of truth — the code is. This is for cross-doc consistency checks.",
-  "_updated": "2026-09-07",
+  "_updated": "2026-12-17",
 
   "backend": {
     "framework": "Express",
-    "runtime": "Node.js 20",
-    "orm": "Prisma 6.x",
-    "database": "PostgreSQL 18 with pgvector (AWS Lightsail)",
+    "runtime": "Node.js 26",
+    "orm": "Prisma 7.x",
+    "database": "PostgreSQL 18 (AWS Lightsail)",
     "service_count": 49,
     "controller_count": 19
   },
 
   "mobile": {
-    "framework": "Expo 54 + React Native 0.84",
-    "navigation": "Expo Router 6.x",
+    "framework": "Expo 58 + React Native 0.88",
+    "navigation": "Expo Router 58.x",
     "state_management": "React Query 5.x + custom hooks (cache-first pattern)",
     "auth": "Clerk + expo-auth-session",
     "screen_count": 13,

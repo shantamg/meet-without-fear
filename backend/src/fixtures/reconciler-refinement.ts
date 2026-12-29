@@ -1,4 +1,5 @@
 import { E2EFixture } from './types';
+import { FIXTURE_USER_IDS } from './ids';
 
 export const reconcilerRefinement: E2EFixture = {
   name: 'Reconciler Refinement Loop',
@@ -8,7 +9,7 @@ export const reconcilerRefinement: E2EFixture = {
   seed: {
     users: [
       {
-        id: 'user-b',
+        id: FIXTURE_USER_IDS.userB,
         email: 'user-b@e2e.test',
         clerkId: 'e2e_clerk_user_b',
         name: 'Darryl Test',
@@ -167,10 +168,7 @@ Does this capture what you'd like to express to them?
           score: 45,
           summary:
             "Shantam's empathy addresses surface-level tension but significantly misses the depth of exhaustion and feeling taken for granted that Darryl is experiencing at work.",
-          correctlyIdentified: [
-            'desire to reconnect',
-            'frustration with miscommunication',
-          ],
+          correctlyIdentified: ['desire to reconnect', 'frustration with miscommunication'],
         },
         gaps: {
           severity: 'significant',

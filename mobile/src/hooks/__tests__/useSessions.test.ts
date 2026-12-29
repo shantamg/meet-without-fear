@@ -17,12 +17,15 @@ import {
   useAcceptInvitation,
   useDeclineInvitation,
   useConfirmInvitationMessage,
+  useMarkSharedContextViewed,
+  useMarkSessionViewed,
   sessionKeys,
 } from '../useSessions';
 import { SessionStatus, StageStatus } from '@meet-without-fear/shared';
 
 // Import mocked functions
 import * as api from '../../lib/api';
+import { stageKeys } from '../queryKeys';
 
 // Mock the API module
 jest.mock('../../lib/api', () => ({
@@ -94,9 +97,9 @@ describe('useSessions', () => {
         cursor: null,
       });
 
-      const { result } = renderHook(() => useSessions(), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => useSessions(), {
+              wrapper: createWrapper(),
+            });
 
       expect(result.current.isLoading).toBe(true);
 
@@ -116,9 +119,9 @@ describe('useSessions', () => {
         cursor: null,
       });
 
-      const { result } = renderHook(() => useSessions({ status: SessionStatus.ACTIVE }), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => useSessions({ status: SessionStatus.ACTIVE }), {
+              wrapper: createWrapper(),
+            });
 
       await waitFor(() => {
         expect(result.current.isLoading).toBe(false);
@@ -134,9 +137,9 @@ describe('useSessions', () => {
         cursor: 'next-cursor',
       });
 
-      const { result } = renderHook(() => useSessions({ limit: 10, cursor: 'prev-cursor' }), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => useSessions({ limit: 10, cursor: 'prev-cursor' }), {
+              wrapper: createWrapper(),
+            });
 
       await waitFor(() => {
         expect(result.current.isLoading).toBe(false);
@@ -152,9 +155,9 @@ describe('useSessions', () => {
       );
       mockGet.mockRejectedValueOnce(error);
 
-      const { result } = renderHook(() => useSessions(), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => useSessions(), {
+              wrapper: createWrapper(),
+            });
 
       await waitFor(() => {
         expect(result.current.isError).toBe(true);
@@ -168,9 +171,9 @@ describe('useSessions', () => {
     it('fetches single session by ID', async () => {
       mockGet.mockResolvedValueOnce({ session: mockSessionDetail });
 
-      const { result } = renderHook(() => useSession('session-123'), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => useSession('session-123'), {
+              wrapper: createWrapper(),
+            });
 
       expect(result.current.isLoading).toBe(true);
 
@@ -183,9 +186,9 @@ describe('useSessions', () => {
     });
 
     it('does not fetch when sessionId is undefined', async () => {
-      const { result } = renderHook(() => useSession(undefined), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => useSession(undefined), {
+              wrapper: createWrapper(),
+            });
 
       expect(result.current.isLoading).toBe(false);
       expect(result.current.fetchStatus).toBe('idle');
@@ -199,9 +202,9 @@ describe('useSessions', () => {
       );
       mockGet.mockRejectedValueOnce(error);
 
-      const { result } = renderHook(() => useSession('nonexistent-id'), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => useSession('nonexistent-id'), {
+              wrapper: createWrapper(),
+            });
 
       await waitFor(() => {
         expect(result.current.isError).toBe(true);
@@ -220,9 +223,9 @@ describe('useSessions', () => {
       };
       mockPost.mockResolvedValueOnce(responseData);
 
-      const { result } = renderHook(() => useCreateSession(), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => useCreateSession(), {
+              wrapper: createWrapper(),
+            });
 
       const mutationPromise = result.current.mutateAsync({
         inviteEmail: 'partner@example.com',
@@ -247,9 +250,9 @@ describe('useSessions', () => {
       );
       mockPost.mockRejectedValueOnce(error);
 
-      const { result } = renderHook(() => useCreateSession(), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => useCreateSession(), {
+              wrapper: createWrapper(),
+            });
 
       let caughtError: Error | undefined;
       await act(async () => {
@@ -271,9 +274,9 @@ describe('useSessions', () => {
       const responseData = { paused: true, pausedAt: '2024-01-01T12:00:00.000Z' };
       mockPost.mockResolvedValueOnce(responseData);
 
-      const { result } = renderHook(() => usePauseSession(), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => usePauseSession(), {
+              wrapper: createWrapper(),
+            });
 
       let mutationResult: typeof responseData | undefined;
       await act(async () => {
@@ -292,9 +295,9 @@ describe('useSessions', () => {
       const responseData = { resumed: true, resumedAt: '2024-01-01T14:00:00.000Z' };
       mockPost.mockResolvedValueOnce(responseData);
 
-      const { result } = renderHook(() => useResumeSession(), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => useResumeSession(), {
+              wrapper: createWrapper(),
+            });
 
       let mutationResult: typeof responseData | undefined;
       await act(async () => {
@@ -317,9 +320,9 @@ describe('useSessions', () => {
         },
       });
 
-      const { result } = renderHook(() => useInvitation('inv-123'), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => useInvitation('inv-123'), {
+              wrapper: createWrapper(),
+            });
 
       await waitFor(() => {
         expect(result.current.isSuccess).toBe(true);
@@ -330,9 +333,9 @@ describe('useSessions', () => {
     });
 
     it('does not fetch when invitationId is undefined', async () => {
-      const { result } = renderHook(() => useInvitation(undefined), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => useInvitation(undefined), {
+              wrapper: createWrapper(),
+            });
 
       expect(result.current.fetchStatus).toBe('idle');
       expect(mockGet).not.toHaveBeenCalled();
@@ -344,9 +347,9 @@ describe('useSessions', () => {
       const responseData = { session: mockSessionDetail };
       mockPost.mockResolvedValueOnce(responseData);
 
-      const { result } = renderHook(() => useAcceptInvitation(), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => useAcceptInvitation(), {
+              wrapper: createWrapper(),
+            });
 
       const mutationPromise = result.current.mutateAsync({ invitationId: 'inv-123' });
       await act(async () => {
@@ -364,9 +367,9 @@ describe('useSessions', () => {
       const responseData = { declined: true, declinedAt: '2024-01-01T00:00:00.000Z' };
       mockPost.mockResolvedValueOnce(responseData);
 
-      const { result } = renderHook(() => useDeclineInvitation(), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => useDeclineInvitation(), {
+              wrapper: createWrapper(),
+            });
 
       let mutationResult: typeof responseData | undefined;
       await act(async () => {
@@ -385,9 +388,9 @@ describe('useSessions', () => {
     it('declines invitation without reason', async () => {
       mockPost.mockResolvedValueOnce({ declined: true, declinedAt: '2024-01-01T00:00:00.000Z' });
 
-      const { result } = renderHook(() => useDeclineInvitation(), {
-        wrapper: createWrapper(),
-      });
+      const { result } = await renderHook(() => useDeclineInvitation(), {
+              wrapper: createWrapper(),
+            });
 
       await act(async () => {
         await result.current.mutateAsync({ invitationId: 'inv-123' });
@@ -396,6 +399,54 @@ describe('useSessions', () => {
       expect(mockPost).toHaveBeenCalledWith('/invitations/inv-123/decline', {
         reason: undefined,
       });
+    });
+  });
+
+  describe('answering an addressed invitation leaves the session list (work-k5fk.38 H5)', () => {
+    const listKey = sessionKeys.list({});
+    const seeded = () => {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+      queryClient.setQueryData(listKey, {
+        items: [],
+        hasMore: false,
+        pendingInvitations: [
+          { id: 'inv-1', sessionId: 's-1', inviterName: 'Ada', createdAt: 'c', expiresAt: 'e' },
+          { id: 'inv-2', sessionId: 's-2', inviterName: 'Cy', createdAt: 'c', expiresAt: 'e' },
+        ],
+      });
+      return queryClient;
+    };
+    const pendingIds = (queryClient: QueryClient) =>
+      (queryClient.getQueryData<{ pendingInvitations: Array<{ id: string }> }>(listKey)?.pendingInvitations ?? []).map(
+        i => i.id
+      );
+
+    it('a decline removes it from the cached list, and the caller\'s own onSuccess still runs', async () => {
+      mockPost.mockResolvedValueOnce({ declined: true, declinedAt: '2024-01-01T00:00:00.000Z' });
+      const queryClient = seeded();
+      const onSuccess = jest.fn();
+      const { result } = await renderHook(() => useDeclineInvitation({ onSuccess }), {
+              wrapper: createWrapperWithClient(queryClient),
+            });
+      await act(async () => {
+        await result.current.mutateAsync({ invitationId: 'inv-1' });
+      });
+      expect(pendingIds(queryClient)).toEqual(['inv-2']);
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+    });
+
+    it('an accept removes it too, and the caller\'s own onSuccess still runs', async () => {
+      mockPost.mockResolvedValueOnce({ session: mockSessionDetail });
+      const queryClient = seeded();
+      const onSuccess = jest.fn();
+      const { result } = await renderHook(() => useAcceptInvitation({ onSuccess }), {
+              wrapper: createWrapperWithClient(queryClient),
+            });
+      await act(async () => {
+        await result.current.mutateAsync({ invitationId: 'inv-2' });
+      });
+      expect(pendingIds(queryClient)).toEqual(['inv-1']);
+      expect(onSuccess).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -415,7 +466,6 @@ describe('useSessions', () => {
           status: SessionStatus.CREATED,
           currentStage: 0,
           stageStatus: StageStatus.IN_PROGRESS,
-          relationshipId: 'relationship-123',
           partner: { id: 'user-456', name: 'Partner', nickname: null },
           myProgress: { stage: 0, status: StageStatus.IN_PROGRESS },
           createdAt: '2024-01-01T00:00:00.000Z',
@@ -433,7 +483,7 @@ describe('useSessions', () => {
             status: StageStatus.IN_PROGRESS,
             startedAt: null,
             completedAt: null,
-            gatesSatisfied: {},
+            milestones: {},
           },
           partnerProgress: {
             stage: 0,
@@ -442,10 +492,7 @@ describe('useSessions', () => {
             completedAt: null,
           },
           canAdvance: false,
-          milestones: {
-            witnessStartedAt: null,
-            feelHeardConfirmedAt: null,
-          },
+          witnessStartedAt: null,
         },
         messages: [],
         invitation: {
@@ -468,9 +515,9 @@ describe('useSessions', () => {
         advancedToStage: 1,
       });
 
-      const { result } = renderHook(() => useConfirmInvitationMessage(), {
-        wrapper: createWrapperWithClient(queryClient),
-      });
+      const { result } = await renderHook(() => useConfirmInvitationMessage(), {
+              wrapper: createWrapperWithClient(queryClient),
+            });
 
       await act(async () => {
         await result.current.mutateAsync({ sessionId: 'session-123' });
@@ -496,5 +543,119 @@ describe('useSessions', () => {
       expect(sessionKeys.invitations()).toEqual(['invitations']);
       expect(sessionKeys.invitation('inv-123')).toEqual(['invitations', 'inv-123']);
     });
+  });
+});
+
+describe('useMarkSharedContextViewed (work-2doq)', () => {
+  const SESSION = 'session-123';
+  const MESSAGE = '019a5f3e-1c2d-7a00-8b00-000000000001';
+  const SHARED_AT = '2026-11-07T12:00:00.000Z';
+  const status = { hasUnviewedSharedContext: true, sharedContext: { content: 'x', sharedAt: SHARED_AT } };
+  const actions = {
+    actions: [
+      { type: 'context_received', id: MESSAGE, data: { timestamp: SHARED_AT } },
+      { type: 'context_received', id: 'newer', data: { timestamp: '2026-11-07T12:05:00.000Z' } },
+      { type: 'share_offer', id: 'offer', data: {} },
+    ],
+  };
+
+  const setup = async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    queryClient.setQueryData(stageKeys.empathyStatus(SESSION), status);
+    queryClient.setQueryData(stageKeys.pendingActions(SESSION), actions);
+    const { result } = await renderHook(() => useMarkSharedContextViewed(SESSION), {
+          wrapper: createWrapperWithClient(queryClient),
+        });
+    return { queryClient, result };
+  };
+
+  beforeEach(() => jest.clearAllMocks());
+
+  it('posts the viewed frame and clears unviewed context optimistically', async () => {
+    mockPost.mockResolvedValueOnce({ success: true, advanced: true, lastViewedSharedContextAt: SHARED_AT });
+    const { queryClient, result } = await setup();
+    await act(async () => {
+      result.current.mutate({ messageId: MESSAGE, timestamp: SHARED_AT });
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(mockPost).toHaveBeenCalledWith(`/sessions/${SESSION}/shared-context-viewed`, { messageId: MESSAGE });
+    expect(queryClient.getQueryData<typeof status>(stageKeys.empathyStatus(SESSION))?.hasUnviewedSharedContext).toBe(false);
+    expect(
+      queryClient.getQueryData<typeof actions>(stageKeys.pendingActions(SESSION))?.actions.map((a) => a.id),
+    ).toEqual(['newer', 'offer']);
+  });
+
+  it('keeps unviewed context when the viewed frame is older than the newest delivered one', async () => {
+    mockPost.mockResolvedValueOnce({ success: true, advanced: true, lastViewedSharedContextAt: SHARED_AT });
+    const { queryClient, result } = await setup();
+    await act(async () => {
+      result.current.mutate({ messageId: MESSAGE, timestamp: '2026-11-07T11:00:00.000Z' });
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(queryClient.getQueryData<typeof status>(stageKeys.empathyStatus(SESSION))?.hasUnviewedSharedContext).toBe(true);
+  });
+
+  it('rolls the optimistic write back on error', async () => {
+    mockPost.mockRejectedValueOnce(new Error('network'));
+    const { queryClient, result } = await setup();
+    await act(async () => {
+      result.current.mutate({ messageId: MESSAGE, timestamp: SHARED_AT });
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(queryClient.getQueryData(stageKeys.empathyStatus(SESSION))).toEqual(status);
+    expect(queryClient.getQueryData(stageKeys.pendingActions(SESSION))).toEqual(actions);
+  });
+
+  it('records the outcome in the hook: a 4xx is final, a 5xx is retried on the next focus', async () => {
+    const { sharedFrameViewTracker } = jest.requireActual('../../lib/chat/sharedFrameViews');
+    const { ApiClientError } = jest.requireMock('../../lib/api');
+    const rejected = '019a5f3e-1c2d-7a00-8b00-0000000000aa';
+    const flaky = '019a5f3e-1c2d-7a00-8b00-0000000000bb';
+    expect(sharedFrameViewTracker.take(SESSION, [rejected, flaky])).toEqual([rejected, flaky]);
+
+    mockPost.mockRejectedValueOnce(new ApiClientError({ code: 'NOT_FOUND', message: 'no' }, 404));
+    mockPost.mockRejectedValueOnce(new ApiClientError({ code: 'INTERNAL_ERROR', message: 'boom' }, 500));
+    const { result } = await setup();
+    await act(async () => {
+      result.current.mutate({ messageId: rejected, timestamp: SHARED_AT });
+    });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    await act(async () => {
+      result.current.mutate({ messageId: flaky, timestamp: SHARED_AT });
+    });
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.isError).toBe(true));
+
+    expect(sharedFrameViewTracker.take(SESSION, [rejected, flaky])).toEqual([]);
+    expect(sharedFrameViewTracker.take(SESSION, [rejected, flaky], { retry: true })).toEqual([flaky]);
+  });
+});
+
+describe('useMarkSessionViewed (work-k5fk.4)', () => {
+  const SESSION = 'session-123';
+  const CONV = '019a5f3e-1c2d-7a00-8b00-000000000009';
+
+  it('posts the newest seen message by seq and stores the returned item id', async () => {
+    mockPost.mockResolvedValueOnce({
+      success: true,
+      lastViewedAt: '2026-11-16T10:00:00.000Z',
+      lastSeenChatItemId: `${CONV}:7`,
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    queryClient.setQueryData(sessionKeys.state(SESSION), {
+      session: { id: SESSION, lastViewedAt: null, lastSeenChatItemId: null },
+    });
+    const { result } = await renderHook(() => useMarkSessionViewed(SESSION), {
+          wrapper: createWrapperWithClient(queryClient),
+        });
+    await act(async () => {
+      result.current.mutate({ lastSeenSeq: 7 });
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(mockPost).toHaveBeenCalledWith(`/sessions/${SESSION}/viewed`, { lastSeenSeq: 7 });
+    expect(
+      queryClient.getQueryData<{ session: { lastSeenChatItemId: string | null } }>(sessionKeys.state(SESSION))
+        ?.session.lastSeenChatItemId,
+    ).toBe(`${CONV}:7`);
   });
 });

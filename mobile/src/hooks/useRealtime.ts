@@ -38,7 +38,7 @@ import {
   getAblyConnectionState,
   refreshAblyToken,
 } from '../lib/ably';
-import { isRealtimePayloadAddressedToCurrentUser } from '../utils/realtimePrivacy';
+import { realtimePayloadAddressee } from '../utils/realtimePrivacy';
 
 // ============================================================================
 // Types
@@ -133,11 +133,12 @@ function getAddBreadcrumb(): ((breadcrumb: SentryBreadcrumb) => void) | null {
 /**
  * Reduce a wire event name to something safe to report.
  *
- * `message.name` is ATTACKER-CONTROLLED. Session members are granted
- * `['subscribe', 'publish']` on `meetwithoutfear:session:{id}`
- * (`backend/src/controllers/auth.ts:240`), so a malicious or compromised partner
- * client can publish an event whose *name* is arbitrary text — including the
- * user's private content. The app's `beforeBreadcrumb` hook
+ * `message.name` is treated as ATTACKER-CONTROLLED. Clients may publish only on
+ * `meetwithoutfear:typing:{id}` (the session channel is subscribe-only since
+ * work-k5fk.32 S8; `backend/src/controllers/auth.ts` ablyCapabilityFor), and
+ * only typing names are handled from there — but a name is still never trusted
+ * into a report, in case a compromised partner client publishes arbitrary text,
+ * including the user's private content. The app's `beforeBreadcrumb` hook
  * (`mobile/app/_layout.tsx:57`) strips known PII *keys*, not arbitrary *values*,
  * so an unsanitized name would sail straight through into Sentry.
  *
@@ -195,6 +196,15 @@ function reportRealtimeValidationFailure(params: {
   } catch {
     // Reporting is best-effort and must never interrupt realtime delivery.
   }
+}
+
+/**
+ * A session-event name that may arrive on the user's own channel (M3): the backend publishes an event addressed
+ * to one participant there instead of on the session channel. The user channel's own vocabulary
+ * (`session.updated`, `memory.suggested`, ...) belongs to useUserSessionUpdates.
+ */
+function isAddressedSessionEventName(name: string | undefined): name is SessionEventType {
+  return !!name && isKnownSessionEventName(name) && !isKnownUserEventName(name);
 }
 
 // ============================================================================
@@ -260,6 +270,12 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
 
   // Refs for channel and subscription management
   const channelRef = useRef<AblyRealtimeChannel | null>(null);
+  // The user's own channel, where events addressed to them arrive (M3). Shared with useUserSessionUpdates, so this
+  // hook removes only its own listener.
+  const userChannelRef = useRef<AblyRealtimeChannel | null>(null);
+  const userListenerRef = useRef<((message: Ably.Message) => void) | null>(null);
+  // Typing has its own channel: the session channel is subscribe-only for clients (work-k5fk.32 S8).
+  const typingChannelRef = useRef<AblyRealtimeChannel | null>(null);
   const presenceChannelRef = useRef<AblyRealtimeChannel | null>(null);
   const connectionListenerRef = useRef<((stateChange: Ably.ConnectionStateChange) => void) | null>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -271,6 +287,9 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
   // messages to the wrong user during auth transitions or app backgrounding
   const userIdRef = useRef(user?.id);
   userIdRef.current = user?.id;
+  // Read synchronously by the user-channel route: an addressed event belongs here only if it names this session.
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
 
   // Store callbacks in refs to avoid stale closures
   const callbacksRef = useRef({
@@ -327,12 +346,15 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
   // ============================================================================
 
   const handleMessage = useCallback(
-    (message: Ably.Message) => {
+    (message: Ably.Message, source: 'session' | 'user' = 'session') => {
       if (!isMountedRef.current) return;
 
       // Use ref for user ID — avoids stale closure during auth transitions
       const currentUserId = userIdRef.current;
       if (!currentUserId) return;
+
+      // From the user's own channel this hook takes only session events (M3); the rest is useUserSessionUpdates'.
+      if (source === 'user' && !isAddressedSessionEventName(message.name)) return;
 
       // Validate at the boundary against the shared realtime contract, so no
       // unchecked payload reaches a handler. An unrecognised event NAME is not a
@@ -360,16 +382,20 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
       const eventName = parsed.event as SessionEventType;
       const eventData = parsed.data;
 
+      // The user channel carries every session's addressed events; this hook handles its own session's.
+      if (source === 'user' && eventData.sessionId !== sessionIdRef.current) return;
+
       // Skip events from ourselves
       if (eventData.excludeUserId === currentUserId) {
         return;
       }
 
-      // Session channels are broadcast. Drop private payloads for other users
-      // before they reach screen-level handlers.
-      if (!isRealtimePayloadAddressedToCurrentUser(eventData, currentUserId)) {
+      // M3: an event addressed to one participant travels on that participant's own user channel only. One on the
+      // session channel, which both partners receive, is never handled — whoever it names. The backend does not
+      // publish one there; this keeps a misrouted publish from reaching a screen.
+      if (source === 'session' && realtimePayloadAddressee(eventData)) {
         console.log(
-          '[Realtime] Dropping event addressed to a different user:',
+          '[Realtime] Dropping an addressed event from the session channel:',
           __DEV__ ? eventName : safeEventName(eventName, 'session')
         );
         return;
@@ -510,6 +536,31 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
           return;
         }
 
+        // Events addressed to this user (an AI reply, a status ping, a need capture) arrive on their own channel,
+        // never on the session channel (M3). Only this listener is ever removed: useUserSessionUpdates listens on
+        // the same channel object.
+        const userChannel = ably.channels.get(REALTIME_CHANNELS.user(user.id));
+        if (userChannelRef.current && userListenerRef.current) {
+          userChannelRef.current.unsubscribe(userListenerRef.current);
+        }
+        const userListener = (message: Ably.Message) => handleMessage(message, 'user');
+        userChannelRef.current = userChannel;
+        userListenerRef.current = userListener;
+        await userChannel.subscribe(userListener);
+        if (isCleanedUp) {
+          userChannel.unsubscribe(userListener);
+          return;
+        }
+
+        // Typing indicators: the one channel clients publish on (work-k5fk.32 S8). Anything a partner client
+        // publishes there other than typing.start / typing.stop is dropped, never handled as a session event.
+        const typingChannel = ably.channels.get(REALTIME_CHANNELS.typing(sessionId));
+        typingChannelRef.current = typingChannel;
+        await typingChannel.subscribe((message: Ably.Message) => {
+          if (message.name === 'typing.start' || message.name === 'typing.stop') handleMessage(message);
+        });
+        if (isCleanedUp) return;
+
         // Set up presence if enabled
         if (enablePresence) {
           console.log('[Realtime] Entering presence...');
@@ -633,6 +684,20 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
           console.warn('[Realtime] Error during channel cleanup:', err);
         }
       }
+      if (userChannelRef.current && userListenerRef.current) {
+        try {
+          userChannelRef.current.unsubscribe(userListenerRef.current);
+        } catch (err) {
+          console.warn('[Realtime] Error during user channel cleanup:', err);
+        }
+      }
+      if (typingChannelRef.current) {
+        try {
+          typingChannelRef.current.unsubscribe();
+        } catch (err) {
+          console.warn('[Realtime] Error during typing channel cleanup:', err);
+        }
+      }
       if (presenceChannelRef.current) {
         try {
           presenceChannelRef.current.presence.unsubscribe();
@@ -645,6 +710,9 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
       }
 
       channelRef.current = null;
+      userChannelRef.current = null;
+      userListenerRef.current = null;
+      typingChannelRef.current = null;
       presenceChannelRef.current = null;
 
       // Clear typing timeout
@@ -710,7 +778,7 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
 
   const sendTyping = useCallback(
     (isTyping: boolean) => {
-      if (!channelRef.current || !user?.id) return;
+      if (!typingChannelRef.current || !user?.id) return;
 
       // Debounce typing events
       if (lastTypingRef.current === isTyping) return;
@@ -723,7 +791,7 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
       }
 
       const event = isTyping ? 'typing.start' : 'typing.stop';
-      channelRef.current.publish(event, {
+      typingChannelRef.current.publish(event, {
         userId: user.id,
         sessionId,
         isTyping,
@@ -875,20 +943,19 @@ export function useUserSessionUpdates(
   const handleEvent = useCallback(
     (eventName: UserEventType, _data: UserEventData) => {
       // The payload is wire-derived and can carry private content, so it is
-      // logged in dev only; production keeps just the sanitized event name.
-      if (__DEV__) {
-        console.log('[UserSessionUpdates] Received event:', eventName, _data);
-      } else {
-        console.log('[UserSessionUpdates] Received event:', safeEventName(eventName, 'user'));
-      }
+      // never logged. Dev shows the raw event name; production the sanitized one.
+      console.log(
+        '[UserSessionUpdates] Received event:',
+        __DEV__ ? eventName : safeEventName(eventName, 'user')
+      );
 
       // Handle memory suggestions targeted to this specific user
       if (eventName === 'memory.suggested') {
         const suggestion = (_data as { suggestion?: { id: string; suggestedContent: string; category: string; confidence: string; evidence: string } }).suggestion;
         if (suggestion && optionsRef.current?.onMemorySuggestion) {
-          // Carries suggestedContent — the user's own private text. Dev only.
+          // Carries suggestedContent — the user's own private text — so only the id is logged.
           if (__DEV__) {
-            console.log('[UserSessionUpdates] Memory suggestion received:', suggestion);
+            console.log('[UserSessionUpdates] Memory suggestion received:', { id: suggestion.id });
           }
           optionsRef.current.onMemorySuggestion({
             ...suggestion,
@@ -927,6 +994,7 @@ export function useUserSessionUpdates(
 
     let isCleanedUp = false;
     let channel: Ably.RealtimeChannel | null = null;
+    let listener: ((message: Ably.Message) => void) | null = null;
 
     const setupSubscription = async () => {
       try {
@@ -955,8 +1023,11 @@ export function useUserSessionUpdates(
         channel = ably.channels.get(channelName);
         channelRef.current = channel;
 
-        await channel.subscribe((message: Ably.Message) => {
+        listener = (message: Ably.Message) => {
           if (isCleanedUp || !isMountedRef.current) return;
+          // An addressed session event (M3) is useRealtime's: that hook refetches what it touches, and the
+          // addressee also gets a session.updated for the list.
+          if (isAddressedSessionEventName(message.name)) return;
           const eventName = message.name as UserEventType;
           // Validate against the shared contract before the payload reaches a
           // handler. Unknown event names fall through untyped as before, so a
@@ -995,7 +1066,8 @@ export function useUserSessionUpdates(
           }
 
           handleEvent(eventName, (validated ?? {}) as UserEventData);
-        });
+        };
+        await channel.subscribe(listener);
 
         console.log('[UserSessionUpdates] Subscription setup complete');
       } catch (err) {
@@ -1018,9 +1090,10 @@ export function useUserSessionUpdates(
         connectionListenerRef.current = null;
       }
 
-      if (channel) {
+      // Only this hook's listener: useRealtime listens on the same channel object (M3).
+      if (channel && listener) {
         try {
-          channel.unsubscribe();
+          channel.unsubscribe(listener);
         } catch (err) {
           console.warn('[UserSessionUpdates] Error during cleanup:', err);
         }

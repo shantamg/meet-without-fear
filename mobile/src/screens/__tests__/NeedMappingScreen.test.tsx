@@ -10,6 +10,7 @@
 
 import React from 'react';
 import { fireEvent, screen } from '@testing-library/react-native';
+import { Alert } from 'react-native';
 import { render } from '../../utils/test-utils';
 import { Stage, StageStatus, NeedCategory, MessageRole } from '@meet-without-fear/shared';
 
@@ -116,16 +117,17 @@ type NeedsComparisonType = {
 };
 
 // Mock hooks - these will be overridden per test
-let mockNeedsData: { needs: NeedsType; synthesizedAt: string; isDirty: boolean } = {
+let mockNeedsData: { needs: NeedsType; synthesizedAt: string; isDirty: boolean; sharedAt: string | null } = {
   needs: [],
   synthesizedAt: '',
   isDirty: false,
+  sharedAt: null,
 };
 let mockNeedsComparisonData: NeedsComparisonType | undefined;
 let mockMessagesData = { messages: mockMessages };
 let mockProgressData: {
-  myProgress: { stage: Stage; status: StageStatus; gatesSatisfied?: Record<string, unknown> };
-  partnerProgress: { stage: Stage; status: StageStatus; gatesSatisfied?: Record<string, unknown> };
+  myProgress: { stage: Stage; status: StageStatus; milestones?: Record<string, string> };
+  partnerProgress: { stage: Stage; status: StageStatus; milestones?: Record<string, string> };
 } = {
   myProgress: { stage: Stage.NEED_MAPPING, status: StageStatus.IN_PROGRESS },
   partnerProgress: { stage: Stage.NEED_MAPPING, status: StageStatus.IN_PROGRESS },
@@ -133,6 +135,7 @@ let mockProgressData: {
 const mockCaptureNeedsMutate = jest.fn();
 const mockConfirmNeedsMutate = jest.fn();
 const mockConsentShareNeedsMutate = jest.fn();
+const mockPreviewNeedsShareMutate = jest.fn();
 
 jest.mock('../../hooks/useSessions', () => ({
   useSession: () => ({
@@ -190,13 +193,17 @@ jest.mock('../../hooks/useStages', () => ({
     mutate: mockConsentShareNeedsMutate,
     isPending: false,
   }),
+  usePreviewNeedsShare: () => ({
+    mutate: mockPreviewNeedsShareMutate,
+    isPending: false,
+  }),
 }));
 
 describe('NeedMappingScreen', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     // Reset to defaults - exploration phase (no needs yet)
-    mockNeedsData = { needs: [], synthesizedAt: '', isDirty: false };
+    mockNeedsData = { needs: [], synthesizedAt: '', isDirty: false, sharedAt: null };
     mockNeedsComparisonData = undefined;
     mockMessagesData = { messages: mockMessages };
     mockProgressData = {
@@ -206,23 +213,23 @@ describe('NeedMappingScreen', () => {
   });
 
   describe('Exploration Phase (no needs yet)', () => {
-    it('renders the exploration screen title', () => {
-      render(<NeedMappingScreen />);
+    it('renders the exploration screen title', async () => {
+      await render(<NeedMappingScreen />);
       expect(screen.getByText('Understanding Your Needs')).toBeTruthy();
     });
 
-    it('renders the exploration subtitle', () => {
-      render(<NeedMappingScreen />);
+    it('renders the exploration subtitle', async () => {
+      await render(<NeedMappingScreen />);
       expect(screen.getByText(/underlying needs/i)).toBeTruthy();
     });
 
-    it('shows chat interface in exploration phase', () => {
-      render(<NeedMappingScreen />);
+    it('shows chat interface in exploration phase', async () => {
+      await render(<NeedMappingScreen />);
       expect(screen.getByText('Understanding Your Needs')).toBeTruthy();
     });
 
-    it('shows AI messages in chat', () => {
-      render(<NeedMappingScreen />);
+    it('shows AI messages in chat', async () => {
+      await render(<NeedMappingScreen />);
       expect(screen.getByText('Let me help you understand what you need.')).toBeTruthy();
     });
   });
@@ -233,38 +240,47 @@ describe('NeedMappingScreen', () => {
         needs: mockNeedsUnconfirmed,
         synthesizedAt: new Date().toISOString(),
         isDirty: false,
+        sharedAt: null,
       };
     });
 
-    it('shows identified needs section', () => {
-      render(<NeedMappingScreen />);
+    it('shows identified needs section', async () => {
+      await render(<NeedMappingScreen />);
       expect(screen.getByText('Your Needs')).toBeTruthy();
     });
 
-    it('displays all identified needs', () => {
-      render(<NeedMappingScreen />);
+    it('displays all identified needs', async () => {
+      await render(<NeedMappingScreen />);
       expect(screen.getByText('Security')).toBeTruthy();
       expect(screen.getByText('Connection')).toBeTruthy();
     });
 
-    it('shows need descriptions', () => {
-      render(<NeedMappingScreen />);
+    it('shows need descriptions', async () => {
+      await render(<NeedMappingScreen />);
       expect(screen.getByText(/feel safe and stable/i)).toBeTruthy();
       expect(screen.getByText(/emotionally connected/i)).toBeTruthy();
     });
 
-    it('allows adjusting needs', () => {
-      render(<NeedMappingScreen />);
+    it('allows adjusting needs', async () => {
+      await render(<NeedMappingScreen />);
       expect(screen.getByText(/adjust/i)).toBeTruthy();
     });
 
-    it('shows confirm button', () => {
-      render(<NeedMappingScreen />);
+    it('shows confirm button', async () => {
+      await render(<NeedMappingScreen />);
       const confirmButton = screen.getByText(/confirm/i);
       expect(confirmButton).toBeTruthy();
     });
 
-    it('captures displayed needs before confirming and consenting', () => {
+    it('captures and confirms the displayed needs, then shares only the wording the owner was shown (M7)', async () => {
+      const sharedTexts = [
+        { needId: 'need-1', sharedText: 'I want to feel steady with you.' },
+        { needId: 'need-2', sharedText: 'I want us to feel close again.' },
+      ];
+      mockPreviewNeedsShareMutate.mockImplementation((_variables, options) => {
+        options?.onSuccess?.({ needs: sharedTexts });
+      });
+      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
       mockCaptureNeedsMutate.mockImplementation((_variables, options) => {
         options?.onSuccess?.({
           needs: mockNeedsUnconfirmed.map((need) => ({ ...need, confirmed: false })),
@@ -275,8 +291,8 @@ describe('NeedMappingScreen', () => {
         options?.onSuccess?.();
       });
 
-      render(<NeedMappingScreen />);
-      fireEvent.press(screen.getByTestId('confirm-needs-button'));
+      await render(<NeedMappingScreen />);
+      await fireEvent.press(screen.getByTestId('confirm-needs-button'));
 
       expect(mockCaptureNeedsMutate).toHaveBeenCalledWith(
         {
@@ -302,10 +318,21 @@ describe('NeedMappingScreen', () => {
         { sessionId: 'test-session-123', needIds: ['need-1', 'need-2'] },
         expect.any(Object)
       );
-      expect(mockConsentShareNeedsMutate).toHaveBeenCalledWith({
-        sessionId: 'test-session-123',
-        needIds: ['need-1', 'need-2'],
-      });
+      // Nothing is shared until the owner has read the wording and tapped Send.
+      expect(mockConsentShareNeedsMutate).not.toHaveBeenCalled();
+      expect(alertSpy).toHaveBeenCalledTimes(1);
+      const [title, message, buttons] = alertSpy.mock.calls[0];
+      expect(title).toBe('Send these needs?');
+      expect(message).toContain('Alex will read:');
+      expect(message).toContain('• I want to feel steady with you.');
+      expect(message).toContain('• I want us to feel close again.');
+
+      buttons?.find((button) => button.text === 'Send')?.onPress?.();
+      expect(mockConsentShareNeedsMutate).toHaveBeenCalledWith(
+        { sessionId: 'test-session-123', sharedTexts },
+        expect.any(Object)
+      );
+      alertSpy.mockRestore();
     });
   });
 
@@ -315,12 +342,13 @@ describe('NeedMappingScreen', () => {
         needs: mockNeedsUnconfirmed.map((need) => ({ ...need, confirmed: true })),
         synthesizedAt: new Date().toISOString(),
         isDirty: false,
+        // The caller's own share (need_share) — not the session-scoped needs_shared milestone.
+        sharedAt: new Date().toISOString(),
       };
       mockProgressData = {
         myProgress: {
           stage: Stage.NEED_MAPPING,
           status: StageStatus.IN_PROGRESS,
-          gatesSatisfied: { needsShared: true },
         },
         partnerProgress: { stage: Stage.NEED_MAPPING, status: StageStatus.IN_PROGRESS },
       };
@@ -334,8 +362,8 @@ describe('NeedMappingScreen', () => {
       };
     });
 
-    it('renders side-by-side reveal cards and the noticing prompt', () => {
-      render(<NeedMappingScreen />);
+    it('renders side-by-side reveal cards and the noticing prompt', async () => {
+      await render(<NeedMappingScreen />);
 
       expect(screen.getByTestId('need-mapping-reveal')).toBeTruthy();
       expect(screen.getByTestId('needs-side-by-side')).toBeTruthy();
@@ -355,31 +383,31 @@ describe('NeedMappingScreen', () => {
       };
     });
 
-    it('shows waiting room when partner is behind', () => {
-      render(<NeedMappingScreen />);
+    it('shows waiting room when partner is behind', async () => {
+      await render(<NeedMappingScreen />);
       // Use getAllByText since "Waiting" appears in both title and message
       const waitingElements = screen.getAllByText(/waiting/i);
       expect(waitingElements.length).toBeGreaterThan(0);
     });
 
-    it('shows partner name in waiting message', () => {
-      render(<NeedMappingScreen />);
+    it('shows partner name in waiting message', async () => {
+      await render(<NeedMappingScreen />);
       expect(screen.getAllByText(/Alex/).length).toBeGreaterThan(0);
     });
 
-    it('shows waiting message about partner completing needs', () => {
-      render(<NeedMappingScreen />);
+    it('shows waiting message about partner completing needs', async () => {
+      await render(<NeedMappingScreen />);
       expect(screen.getByText(/partner to complete need mapping/i)).toBeTruthy();
     });
   });
 
   describe('Stage Gate Check', () => {
-    it('shows locked message if not at need mapping stage', () => {
+    it('shows locked message if not at need mapping stage', async () => {
       mockProgressData = {
         myProgress: { stage: Stage.PERSPECTIVE_STRETCH, status: StageStatus.IN_PROGRESS },
         partnerProgress: { stage: Stage.PERSPECTIVE_STRETCH, status: StageStatus.IN_PROGRESS },
       };
-      render(<NeedMappingScreen />);
+      await render(<NeedMappingScreen />);
       expect(screen.getByText(/unlocked/i)).toBeTruthy();
     });
   });

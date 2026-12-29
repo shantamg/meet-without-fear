@@ -8,6 +8,9 @@ import { errorHandler, notFoundHandler } from './middleware/errors';
 import { scannerFilter } from './middleware/scanner-filter';
 import { globalRateLimit } from './middleware/rate-limit';
 import { logger } from './lib/logger';
+import { logPath } from './lib/log-redact';
+import { isE2EBypassEnabled } from './lib/e2e-bypass';
+import { jsonBodyParser, urlencodedBodyParser } from './middleware/body-parsing';
 
 const app = express();
 
@@ -34,15 +37,23 @@ const corsOrigins: (string | RegExp)[] = [
 if (process.env.DASHBOARD_URL) {
   corsOrigins.push(process.env.DASHBOARD_URL);
 }
+// e2e harness on a non-default web port (E2E_WEB_PORT; see e2e/e2e-ports.ts).
+// Only honoured under the e2e bypass, so production origins never change.
+if (isE2EBypassEnabled() && /^\d{1,5}$/.test(process.env.E2E_WEB_PORT ?? '')) {
+  corsOrigins.push(`http://localhost:${process.env.E2E_WEB_PORT}`, `http://127.0.0.1:${process.env.E2E_WEB_PORT}`);
+}
 const corsOptions: cors.CorsOptions = {
   origin: corsOrigins,
 };
-if (process.env.E2E_AUTH_BYPASS === 'true' && process.env.NODE_ENV !== 'production') {
+if (isE2EBypassEnabled()) {
   corsOptions.allowedHeaders = '*';
 } else {
   corsOptions.allowedHeaders = [
-    'Content-Type', 'Authorization', 'Cache-Control',
-    'X-Requested-With', 'x-dashboard-secret',
+    'Content-Type',
+    'Authorization',
+    'Cache-Control',
+    'X-Requested-With',
+    'x-dashboard-secret',
   ];
 }
 app.use(cors(corsOptions));
@@ -58,12 +69,12 @@ app.use(
       // Use default compression filter for other requests
       return compression.filter(req, res);
     },
-  })
+  }),
 );
 
-// Body parsing
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+// Body parsing. Compressed request bodies are refused with 415 (work-r3dq): see middleware/body-parsing.ts
+app.use(jsonBodyParser);
+app.use(urlencodedBodyParser);
 
 // Request context - establishes AsyncLocalStorage context for turnId propagation
 // Must be before routes but after body parsing
@@ -75,11 +86,12 @@ app.use(scannerFilter);
 // Request logging
 app.use((req, res, next) => {
   const hasAuth = !!req.headers.authorization;
-  logger.info(`[${new Date().toISOString()}] ${req.method} ${req.path} (auth: ${hasAuth})`);
+  // logPath: an invitation's id is its bearer secret until claimed (M20); the log names its route instead.
+  logger.info(`[${new Date().toISOString()}] ${req.method} ${logPath(req.path)} (auth: ${hasAuth})`);
 
   // Log response status
   res.on('finish', () => {
-    logger.info(`[${new Date().toISOString()}] ${req.method} ${req.path} -> ${res.statusCode}`);
+    logger.info(`[${new Date().toISOString()}] ${req.method} ${logPath(req.path)} -> ${res.statusCode}`);
   });
   next();
 });

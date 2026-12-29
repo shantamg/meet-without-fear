@@ -133,7 +133,7 @@ status: living
 **Backend API Server:**
 - Location: `backend/src/app.ts` (middleware + route mounting) and `backend/src/server.ts` (HTTP + WebSocket listener)
 - Triggers: `npm run dev:api` in development; PORT=3000 (default) in production
-- Responsibilities: Initializes Express app with middleware; mounts all route modules under both `/api` and `/api/v1` (dual-prefix for compatibility); attaches the `/realtime` WebSocket for real-time transcription via `attachRealtimeWebSocket(server)` (requires Clerk JWT via `?token=` query parameter on upgrade); handles errors consistently; graceful shutdown on SIGTERM/SIGINT (closes HTTP server, disconnects Prisma, flushes Sentry, force-exits after 10 s timeout)
+- Responsibilities: Initializes Express app with middleware; mounts all route modules under both `/api` and `/api/v1` (dual-prefix for compatibility); attaches the `/realtime` WebSocket for real-time transcription via `attachRealtimeWebSocket(server)` (the upgrade carries no credential: the first message must be `{ type: "auth", token }` with a Clerk JWT within 5 s, else the socket is closed with 1008; frames over 64 KiB close it with 1009); handles errors consistently; graceful shutdown on SIGTERM/SIGINT (closes HTTP server, disconnects Prisma, flushes Sentry, force-exits after 10 s timeout)
 - Compression: the compression middleware is explicitly disabled for `/messages/stream` paths to prevent SSE buffering
 - **Scanner Filter:** `backend/src/middleware/scanner-filter.ts` sits early in the middleware chain (before logging) and silently returns a plain 404 for known vulnerability-scanner paths (`.php`, `.asp`, `.aspx`, `.jsp`, `.cgi` extensions; `/wp-admin`, `/wp-login`, `/phpmyadmin`, etc.). This keeps application logs clean of automated probe noise without incurring any logging overhead.
 
@@ -200,11 +200,12 @@ status: living
 - Mobile: Zod schemas in shared contracts; React Hook Form for UI validation
 
 **Authentication:**
-- Backend: Clerk JWT in `Authorization: Bearer` header; middleware extracts + verifies with `verifyToken()` (from @clerk/express). When `E2E_AUTH_BYPASS=true` **and** `NODE_ENV !== 'production'`, the middleware also accepts `x-e2e-user-id` and `x-e2e-user-email` headers and resolves them to a DB user instead of a Clerk session. A startup assertion in `server.ts` prevents the server from starting if `E2E_AUTH_BYPASS=true` is set in a production environment.
+- Backend: Clerk JWT in `Authorization: Bearer` header; middleware extracts + verifies with `verifyToken()` (from @clerk/express). The verified `sub` is resolved to a user through `mwf_auth`'s `app.resolve_user('clerk', sub)` (table `user_identity`, which the request role `mwf_app` cannot touch); a first login creates the user and its identity through `app.create_user` (verified primary email only, never a re-bind: `docs/backend/api/auth.md`). When `E2E_AUTH_BYPASS=true` **and** `NODE_ENV` is exactly `test`, `development` or `e2e` (the local replica) (`isE2EBypassEnabled()`, `backend/src/lib/e2e-bypass.ts`; an allow-list), the middleware also accepts `x-e2e-user-id` and `x-e2e-user-email` headers and resolves them to a DB user (an `e2e` identity) instead of a Clerk session. A startup assertion in `server.ts` prevents the server from starting if `E2E_AUTH_BYPASS=true` is set with any other `NODE_ENV` (including unset), so the Playwright configs start the API with `NODE_ENV=development`.
 - Mobile: Clerk Expo SDK manages tokens; `useAuth()` hook provides `token` for API calls; E2E mode sends the `x-e2e-user-id` / `x-e2e-user-email` headers described above instead of a Clerk token.
 
 **Rate Limiting:**
-- Implemented via `backend/src/middleware/rate-limit.ts` with four tiers:
+- Implemented via `backend/src/middleware/rate-limit.ts` with five tiers:
+  - `needsSharePreviewRateLimit`: 5 req/min per user (needs share preview: one model call per need)
   - `streamingRateLimit`: 10 req/min (LLM-backed streaming endpoints)
   - `invitationLookupRateLimit`: 10 req/min per IP (public invitation lookup — unauthenticated)
   - `empathyRateLimit`: 20 req/min (reconciler endpoints)

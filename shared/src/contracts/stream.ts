@@ -25,12 +25,7 @@ import { NeedCategory, Stage4ProposalKind } from '../enums';
 export const stage4ProposalActionSchema = z.enum(['ADD', 'REVISE', 'REMOVE', 'IGNORE']);
 export type Stage4ProposalAction = z.infer<typeof stage4ProposalActionSchema>;
 
-export const stage4ProposalClassificationSchema = z.enum([
-  'PROPOSAL',
-  'REFLECTION',
-  'SUCCESS_MARKER',
-  'PROCESS',
-]);
+export const stage4ProposalClassificationSchema = z.enum(['PROPOSAL', 'REFLECTION', 'SUCCESS_MARKER', 'PROCESS']);
 export type Stage4ProposalClassification = z.infer<typeof stage4ProposalClassificationSchema>;
 
 export const stage4WalkthroughActionTypeSchema = z.enum(['COVERED', 'SKIP', 'NONE']);
@@ -73,13 +68,17 @@ export const streamNeedActionSchema = z.object({
   evidence: z.array(z.string()).optional(),
 });
 
+/**
+ * What a Stage 4 chat turn did, on the speaker's own stream only. A turn writes only the speaker's private drafts
+ * (H3, work-3q76): it never records a stance and never closes the session. `closureSuggested` is a content-free
+ * suggestion the client offers as "Close without a shared agreement?"; the participant confirms it through
+ * POST /stage4/close.
+ */
 export const stage4CaptureSummarySchema = z.object({
   appliedOperationCount: z.number().optional(),
   skippedOperationCount: z.number().optional(),
-  selectionCaptured: z.boolean().optional(),
-  closureSignalCaptured: z.boolean().optional(),
   confidence: z.number().optional(),
-  autoClosed: z.boolean().optional(),
+  closureSuggested: z.boolean().optional(),
 });
 
 // ============================================================================
@@ -155,9 +154,7 @@ export const STREAM_EVENT_DATA_SCHEMAS = {
 
 export type StreamEventName = keyof typeof STREAM_EVENT_DATA_SCHEMAS;
 
-export const STREAM_EVENT_NAMES = Object.keys(
-  STREAM_EVENT_DATA_SCHEMAS
-) as readonly StreamEventName[];
+export const STREAM_EVENT_NAMES = Object.keys(STREAM_EVENT_DATA_SCHEMAS) as readonly StreamEventName[];
 
 export type StreamEventDataMap = {
   [E in StreamEventName]: z.infer<(typeof STREAM_EVENT_DATA_SCHEMAS)[E]>;
@@ -186,7 +183,7 @@ export const streamEventSchema = z.discriminatedUnion('event', [
  */
 export function parseStreamEventData<E extends StreamEventName>(
   event: E,
-  rawJson: string
+  rawJson: string,
 ): StreamEventDataMap[E] | null {
   let json: unknown;
   try {

@@ -1,17 +1,23 @@
 ---
 title: Data Model
 sidebar_position: 2
-description: Database design implementing the Vessel Architecture with PostgreSQL and pgvector.
+description: Database design implementing the Vessel Architecture with PostgreSQL.
 slug: /backend/data-model
 ---
 # Data Model
 
-Database design implementing the [Vessel Architecture](../../privacy/vessel-model.md) with PostgreSQL and pgvector.
+Database design implementing the [Vessel Architecture](../../privacy/vessel-model.md) with PostgreSQL. The schema has no `vector` column and pgvector is not required: semantic search is off until it is rebuilt.
 
 ## Documents
 
 ### [Product Journey and Data Flow](./database-redesign-user-flow.md)
 Two private AI conversations, consented sharing, and asynchronous reconciler results: the product journey and visibility boundaries for database and API redesign.
+
+### [jsonb documents — shapes and validation](./jsonb-shapes-2026-11.md)
+Every jsonb column of the target shape: its writer, its actual shape, and the envelope CHECK / JSON-schema trigger / typeof CHECK that validates it.
+
+### [Data migrations after the baseline](./data-migrations.md)
+How a migration that reads or rewrites rows gets past FORCE ROW LEVEL SECURITY: a `migration_*` policy for the deploying role, created and dropped inside the migration's one transaction (work-k5fk.10.31).
 
 ### [Prisma Schema](./prisma-schema.md)
 Complete database schema: stage/session tables, consent semantics, Inner Work subsystem, Fact-Ledger memory architecture, Reconciler models, and Needs / People catalogs.
@@ -22,7 +28,7 @@ The Vessel Architecture is realized in two Prisma tables plus a synthesis-state 
 
 | Concept | Table(s) | Storage Strategy | Access Pattern |
 |---------|----------|-----------------|----------------|
-| User Vessel | `UserVessel` (+ `notableFacts`, message/session embeddings) | SQL + pgvector | User + AI only |
+| User Vessel | `UserVessel` (+ `notableFacts`, message/session embeddings) | SQL (no embeddings: semantic search is off) | User + AI only |
 | Shared Vessel | `SharedVessel` (linked 1:1 to `Session`) | SQL | Both users + AI |
 | AI Synthesis | `StageProgress.isSynthesisDirty` / `synthesisLastUpdated` + regenerated on demand | Ephemeral (no dedicated table) | AI only |
 

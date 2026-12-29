@@ -14,9 +14,12 @@ import type { PointerEvent as RNPointerEvent } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Plus, Trash2 } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Swipeable } from 'react-native-gesture-handler';
+import ReanimatedSwipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
+import type { SharedValue } from 'react-native-reanimated';
 
 import { SessionCard } from '@/src/components/SessionCard';
+import { SwipeActionScale } from '@/src/components/SwipeActionScale';
+import { addressedInvitationLabel, pendingInvitationsOf } from '@/src/utils/addressedInvitation';
 import { useSessions, useDeleteSession } from '@/src/hooks/useSessions';
 import type { SessionSummaryDTO } from '@meet-without-fear/shared';
 import { SessionStatus } from '@meet-without-fear/shared';
@@ -35,7 +38,7 @@ export default function SessionsScreen() {
   const router = useRouter();
   const { data, isLoading, refetch, isRefetching } = useSessions();
   const deleteSession = useDeleteSession();
-  const swipeableRefs = useRef<Map<string, Swipeable>>(new Map());
+  const swipeableRefs = useRef<Map<string, SwipeableMethods>>(new Map());
   const swipePressBlockUntilRef = useRef(0);
   const swipeStartRefs = useRef<Map<string, { x: number; y: number }>>(new Map());
   const [openSwipeableId, setOpenSwipeableId] = useState<string | null>(null);
@@ -60,6 +63,25 @@ export default function SessionsScreen() {
   const sessions = (data?.items ?? []).filter(
     (s) => s.status !== SessionStatus.ARCHIVED
   );
+  // Follow-up invitations addressed to this user (work-k5fk.38 G8): they open the invitation, which asks first (G2).
+  const pendingInvitations = pendingInvitationsOf(data);
+
+  const renderPendingInvitations = () =>
+    pendingInvitations.length === 0 ? null : (
+      <View style={styles.invitations} testID="pending-invitations">
+        {pendingInvitations.map((inv) => (
+          <TouchableOpacity
+            key={inv.id}
+            style={styles.invitationRow}
+            onPress={() => router.push(`/invitation/${inv.id}`)}
+            accessibilityRole="button"
+            testID={`pending-invitation-${inv.id}`}
+          >
+            <Text style={styles.invitationText}>{addressedInvitationLabel(inv)}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+    );
 
   const handleNewSession = () => {
     router.push('/session/new');
@@ -197,19 +219,12 @@ export default function SessionsScreen() {
 
   const renderRightActions = useCallback(
     (
-      _progress: Animated.AnimatedInterpolation<number>,
-      dragX: Animated.AnimatedInterpolation<number>,
+      translation: SharedValue<number>,
       session: SessionSummaryDTO
     ) => {
       if (!canDelete(session.status)) {
         return null;
       }
-
-      const scale = dragX.interpolate({
-        inputRange: [-100, 0],
-        outputRange: [1, 0.5],
-        extrapolate: 'clamp',
-      });
 
       return (
         <TouchableOpacity
@@ -218,12 +233,12 @@ export default function SessionsScreen() {
           accessibilityRole="button"
           accessibilityLabel="Delete session"
         >
-          <Animated.View style={{ transform: [{ scale }] }}>
+          <SwipeActionScale translation={translation}>
             <Trash2 color="#FFFFFF" size={24} />
-          </Animated.View>
-          <Animated.Text style={[styles.deleteText, { transform: [{ scale }] }]}>
-            Delete
-          </Animated.Text>
+          </SwipeActionScale>
+          <SwipeActionScale translation={translation}>
+            <Text style={styles.deleteText}>Delete</Text>
+          </SwipeActionScale>
         </TouchableOpacity>
       );
     },
@@ -273,7 +288,7 @@ export default function SessionsScreen() {
       }
 
       const content = isDeletable ? (
-        <Swipeable
+        <ReanimatedSwipeable
           ref={(ref) => {
             if (ref) {
               swipeableRefs.current.set(item.id, ref);
@@ -281,8 +296,8 @@ export default function SessionsScreen() {
               swipeableRefs.current.delete(item.id);
             }
           }}
-          renderRightActions={(progress, dragX) =>
-            renderRightActions(progress, dragX, item)
+          renderRightActions={(_progress, translation) =>
+            renderRightActions(translation, item)
           }
           overshootRight={false}
           rightThreshold={40}
@@ -310,7 +325,7 @@ export default function SessionsScreen() {
           <TouchableOpacity onPress={() => handleSessionPress(item.id)} disabled={isDeleting || isSwipeOpen}>
             <SessionCard session={item} noMargin />
           </TouchableOpacity>
-        </Swipeable>
+        </ReanimatedSwipeable>
       ) : (
         <TouchableOpacity onPress={() => handleSessionPress(item.id)}>
           <SessionCard session={item} noMargin />
@@ -377,11 +392,12 @@ export default function SessionsScreen() {
           <ActivityIndicator size="large" color={colors.accent} />
           <Text style={styles.loadingText}>Loading your sessions…</Text>
         </View>
-      ) : sessions.length === 0 ? (
+      ) : sessions.length === 0 && pendingInvitations.length === 0 ? (
         renderEmptyState()
       ) : (
         <FlatList
           data={sessions}
+          ListHeaderComponent={renderPendingInvitations}
           renderItem={renderSessionItem}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
@@ -404,6 +420,22 @@ export default function SessionsScreen() {
 
 const useStyles = () =>
   createStyles((t) => ({
+    invitations: {
+      gap: 8,
+      marginBottom: 12,
+    },
+    invitationRow: {
+      padding: 14,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.accent,
+      backgroundColor: colors.bgSecondary,
+    },
+    invitationText: {
+      fontSize: 15,
+      fontWeight: '600',
+      color: colors.textPrimary,
+    },
     container: {
       flex: 1,
       backgroundColor: t.colors.bgPrimary,

@@ -37,10 +37,6 @@ export const stageKeys = {
   // Stage 0: Compact
   compact: (sessionId: string) => [...stageKeys.all, 'compact', sessionId] as const,
 
-  // Gate status
-  gates: (sessionId: string, stage: number) =>
-    [...stageKeys.all, 'gates', sessionId, stage] as const,
-
   // Stage 2: Empathy
   empathyDraft: (sessionId: string) =>
     [...stageKeys.all, 'empathy', 'draft', sessionId] as const,
@@ -67,6 +63,10 @@ export const stageKeys = {
     [...stageKeys.all, 'stage4', sessionId] as const,
   stage4SubChat: (sessionId: string, subChatId: string) =>
     [...stageKeys.all, 'stage4', sessionId, 'subchat', subChatId] as const,
+  // Client-only: whether the latest Stage 4 chat turn suggested closing (AI-12). Written from the stream's metadata,
+  // never fetched; kept outside the stage4 prefix so a Stage 4 refetch leaves it alone.
+  stage4ClosureSuggestion: (sessionId: string) =>
+    [...stageKeys.all, 'stage4-closure-suggestion', sessionId] as const,
   strategies: (sessionId: string) =>
     [...stageKeys.all, 'strategies', sessionId] as const,
   strategiesReveal: (sessionId: string) =>

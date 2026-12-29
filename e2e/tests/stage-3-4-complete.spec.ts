@@ -17,11 +17,14 @@ import {
   cleanupE2EData,
   getE2EHeaders,
   SessionBuilder,
-  navigateToShareFromSession,
   expectNeedsComparisonFromApi,
   expectNeedsSummaryFromApi,
+  shareNeedsAsPreviewed,
   waitForNeedsReveal,
   waitForStage,
+  draftAndShareStage4Proposal,
+  submitAndShareStage4Selections,
+  closeStage4WithSharedAgreement,
 } from '../helpers';
 
 const API_BASE_URL = process.env.API_BASE_URL || 'http://localhost:3000';
@@ -170,55 +173,20 @@ test.describe('Stage 3-4 Complete Flow', () => {
     }
 
     // ========================================
-    // Navigate to Share screen
-    // ========================================
-    console.log(`${elapsed()} Navigating to Share screen...`);
-
-    // Navigate via in-app Share arrow from chat
-    await Promise.all([
-      navigateToShareFromSession(pageA),
-      navigateToShareFromSession(pageB),
-    ]);
-
-    // Screenshot Share screen
-    await pageA.screenshot({ path: 'test-results/stage-3-4-02-share-screen-user-a.png' });
-    await pageB.screenshot({ path: 'test-results/stage-3-4-02-share-screen-user-b.png' });
-    console.log(`${elapsed()} Share screen screenshots captured`);
-
-    // ========================================
     // STAGE 3: Need Mapping
     // ========================================
+    // Needs, strategies and the agreement are surfaced in the session chat
+    // itself (the Share screen and its tabs went in 90842bc3; the Activity drawer
+    // that replaced them went in mobile #602, 506c3f9a). Both partners start in
+    // the Stage 3 chat.
     console.log(`${elapsed()} === STAGE 3: Need Mapping ===`);
+    await Promise.all([
+      expect(pageA.getByTestId('chat-input')).toBeVisible({ timeout: 15000 }),
+      expect(pageB.getByTestId('chat-input')).toBeVisible({ timeout: 15000 }),
+    ]);
 
-    // Check for tabs - they should be visible since we're in Stage 3
-    const tabSelectorA = pageA.getByTestId('share-tab-selector');
-    const hasTabsA = await tabSelectorA.isVisible({ timeout: 5000 }).catch(() => false);
-    console.log(`${elapsed()} User A has tab selector: ${hasTabsA}`);
-
-    // Click on Needs tab if available
-    if (hasTabsA) {
-      const needsTabA = pageA.getByTestId('share-tab-selector-tab-needs');
-      if (await needsTabA.isVisible({ timeout: 2000 }).catch(() => false)) {
-        await needsTabA.click();
-        await pageA.waitForTimeout(500);
-        console.log(`${elapsed()} User A clicked Needs tab`);
-      }
-    }
-
-    const tabSelectorB = pageB.getByTestId('share-tab-selector');
-    const hasTabsB = await tabSelectorB.isVisible({ timeout: 2000 }).catch(() => false);
-    if (hasTabsB) {
-      const needsTabB = pageB.getByTestId('share-tab-selector-tab-needs');
-      if (await needsTabB.isVisible({ timeout: 2000 }).catch(() => false)) {
-        await needsTabB.click();
-        await pageB.waitForTimeout(500);
-        console.log(`${elapsed()} User B clicked Needs tab`);
-      }
-    }
-
-    // Screenshot after clicking needs tab
-    await pageA.screenshot({ path: 'test-results/stage-3-4-03-needs-tab-user-a.png' });
-    await pageB.screenshot({ path: 'test-results/stage-3-4-03-needs-tab-user-b.png' });
+    await pageA.screenshot({ path: 'test-results/stage-3-4-02-stage3-chat-user-a.png' });
+    await pageB.screenshot({ path: 'test-results/stage-3-4-02-stage3-chat-user-b.png' });
 
     // Create needs via API (since AI extraction returns empty in mock mode)
     console.log(`${elapsed()} Creating needs via API...`);
@@ -281,12 +249,9 @@ test.describe('Stage 3-4 Complete Flow', () => {
       const confirmDataA = await confirmResponseA.json();
       console.log(`${elapsed()} User A confirmed needs: ${confirmDataA.data?.confirmed}`);
 
-      // Consent to share needs
-      const consentResponseA = await apiA.post(`${API_BASE_URL}/api/sessions/${sessionId}/needs/consent`, {
-        needIds: needIdsA,
-      });
-      const consentDataA = await consentResponseA.json();
-      console.log(`${elapsed()} User A consented to share: ${consentDataA.data?.consented}`);
+      // Share needs: the previewed texts, as the app sends them (AR1-6: required)
+      await shareNeedsAsPreviewed(apiA, API_BASE_URL, sessionId, needIdsA, 'User A');
+      console.log(`${elapsed()} User A shared needs`);
     }
 
     if (needsB.length > 0) {
@@ -300,12 +265,9 @@ test.describe('Stage 3-4 Complete Flow', () => {
       const confirmDataB = await confirmResponseB.json();
       console.log(`${elapsed()} User B confirmed needs: ${confirmDataB.data?.confirmed}`);
 
-      // Consent to share needs
-      const consentResponseB = await apiB.post(`${API_BASE_URL}/api/sessions/${sessionId}/needs/consent`, {
-        needIds: needIdsB,
-      });
-      const consentDataB = await consentResponseB.json();
-      console.log(`${elapsed()} User B consented to share: ${consentDataB.data?.consented}`);
+      // Share needs: the previewed texts, as the app sends them (AR1-6: required)
+      await shareNeedsAsPreviewed(apiB, API_BASE_URL, sessionId, needIdsB, 'User B');
+      console.log(`${elapsed()} User B shared needs`);
     }
 
     console.log(`${elapsed()} Waiting for needs reveal...`);
@@ -339,141 +301,64 @@ test.describe('Stage 3-4 Complete Flow', () => {
     // ========================================
     console.log(`${elapsed()} === STAGE 4: Strategic Repair ===`);
 
-    // Propose strategies via API
-    console.log(`${elapsed()} Proposing strategies...`);
-
-    const strategy1Response = await apiA.post(`${API_BASE_URL}/api/sessions/${sessionId}/strategies`, {
-      description: 'Weekly check-in on Sundays to discuss the upcoming week and divide tasks',
-      needsAddressed: ['Partnership', 'Appreciation'],
-      duration: 'ongoing',
-    });
-    const strategy1 = await strategy1Response.json();
-    console.log(`${elapsed()} User A strategy proposal response: ${JSON.stringify(strategy1)}`);
-
-    const strategy2Response = await apiB.post(`${API_BASE_URL}/api/sessions/${sessionId}/strategies`, {
-      description: 'Express appreciation for at least one thing your partner did each day',
-      needsAddressed: ['Appreciation', 'Connection'],
-      duration: 'ongoing',
-    });
-    const strategy2 = await strategy2Response.json();
-    if (!strategy2.success) {
-      console.log(`${elapsed()} User B strategy error: ${JSON.stringify(strategy2.error)}`);
-    } else {
-      console.log(`${elapsed()} User B proposed strategy: ${strategy2.data?.strategy?.id}`);
+    // Propose strategies the product's way (H3, work-3q76: POST /strategies is retired): each is its creator's
+    // private draft from the sub-chat's "Use this version", shared from its card. The partner sees none of them until
+    // its creator shares it.
+    console.log(`${elapsed()} Drafting and sharing proposals...`);
+    const proposals = [
+      [apiA, apiB, 'User A first proposal', {
+        description: 'Weekly check-in on Sundays to discuss the upcoming week and divide tasks',
+        needsAddressed: ['Partnership', 'Appreciation'],
+        duration: 'ongoing',
+      }],
+      [apiB, apiA, 'User B proposal', {
+        description: 'Express appreciation for at least one thing your partner did each day',
+        needsAddressed: ['Appreciation', 'Connection'],
+        duration: 'ongoing',
+      }],
+      [apiA, apiB, 'User A second proposal', {
+        description: 'Take 10 minutes to decompress when arriving home before discussing responsibilities',
+        needsAddressed: ['Understanding', 'Support'],
+        duration: 'ongoing',
+      }],
+    ] as const;
+    for (const [api, partner, name, proposal] of proposals) {
+      const id = await draftAndShareStage4Proposal(api, API_BASE_URL, sessionId, name, proposal, partner);
+      console.log(`${elapsed()} ${name} shared: ${id}`);
     }
 
-    const strategy3Response = await apiA.post(`${API_BASE_URL}/api/sessions/${sessionId}/strategies`, {
-      description: 'Take 10 minutes to decompress when arriving home before discussing responsibilities',
-      needsAddressed: ['Understanding', 'Support'],
-      duration: 'ongoing',
-    });
-    const strategy3 = await strategy3Response.json();
-    console.log(`${elapsed()} User A proposed second strategy: ${strategy3.data?.strategy?.id}`);
+    // Redesigned Stage 4 (ranking and overlap routes were dropped): everyone
+    // takes a WILLING / NOT_WILLING stance per proposal, shares it, and mutual
+    // WILLING closes as a shared agreement. Each call asserts its response.
+    console.log(`${elapsed()} Submitting and sharing Stage 4 selections...`);
+    await submitAndShareStage4Selections(apiA, API_BASE_URL, sessionId, 'User A');
+    await submitAndShareStage4Selections(apiB, API_BASE_URL, sessionId, 'User B');
 
-    // Get strategy pool
-    const strategiesResponseA = await apiA.get(`${API_BASE_URL}/api/sessions/${sessionId}/strategies`);
-    const strategiesDataA = await strategiesResponseA.json();
-    const strategies = strategiesDataA.data?.strategies || [];
-    console.log(`${elapsed()} Strategy pool has ${strategies.length} strategies`);
-
-    // Mark both users ready to rank
-    console.log(`${elapsed()} Marking users ready to rank...`);
-    await apiA.post(`${API_BASE_URL}/api/sessions/${sessionId}/strategies/ready`);
-    await apiB.post(`${API_BASE_URL}/api/sessions/${sessionId}/strategies/ready`);
-    console.log(`${elapsed()} Both users marked ready to rank`);
-
-    // Submit rankings (order by preference)
-    const strategyIds = strategies.map((s: { id: string }) => s.id);
-
-    console.log(`${elapsed()} Submitting rankings...`);
-    const rankA = await apiA.post(`${API_BASE_URL}/api/sessions/${sessionId}/strategies/rank`, {
-      rankedIds: strategyIds,
-    });
-    const rankDataA = await rankA.json();
-    console.log(`${elapsed()} User A submitted ranking: ${rankDataA.data?.ranked}`);
-
-    const rankB = await apiB.post(`${API_BASE_URL}/api/sessions/${sessionId}/strategies/rank`, {
-      rankedIds: [...strategyIds].reverse(), // Different order
-    });
-    const rankDataB = await rankB.json();
-    console.log(`${elapsed()} User B submitted ranking: ${rankDataB.data?.ranked}`);
-
-    // Get overlap
-    console.log(`${elapsed()} Fetching ranking overlap...`);
-    const overlapResponse = await apiA.get(`${API_BASE_URL}/api/sessions/${sessionId}/strategies/overlap`);
-    const overlapData = await overlapResponse.json();
-    console.log(`${elapsed()} Overlap: ${overlapData.data?.overlap?.length || 0} strategies, candidates: ${overlapData.data?.agreementCandidates?.length || 0}`);
-
-    // Navigate to Strategies tab via tab selector (no deep-link)
-    await pageA.getByTestId('share-tab-selector-tab-strategies').click();
-    await pageB.getByTestId('share-tab-selector-tab-strategies').click();
-    await Promise.all([pageA.waitForTimeout(500), pageB.waitForTimeout(500)]);
-
-    // Screenshot strategies view
     await pageA.screenshot({ path: 'test-results/stage-3-4-05-strategies-user-a.png' });
     await pageB.screenshot({ path: 'test-results/stage-3-4-05-strategies-user-b.png' });
 
-    // ========================================
-    // Create Agreement
-    // ========================================
-    console.log(`${elapsed()} Creating agreement...`);
+    console.log(`${elapsed()} Closing Stage 4 as a shared agreement...`);
+    const closeData = await closeStage4WithSharedAgreement(apiA, API_BASE_URL, sessionId, 'User A');
+    expect(closeData.data.closed).toBe(true);
+    expect(closeData.data.outcome.kind).toBe('SHARED_AGREEMENT');
+    expect(closeData.data.outcome.agreements.length).toBeGreaterThan(0);
 
-    // Use the first overlap strategy or first candidate
-    const agreementCandidate = overlapData.data?.agreementCandidates?.[0] || strategies[0];
-
-    const agreementResponse = await apiA.post(`${API_BASE_URL}/api/sessions/${sessionId}/agreements`, {
-      strategyId: agreementCandidate?.id,
-      description: agreementCandidate?.description || 'Weekly check-in on Sundays',
-      type: 'MICRO_EXPERIMENT', // Valid enum: MICRO_EXPERIMENT, COMMITMENT, CHECK_IN, HYBRID
-      duration: 'We will try this for 2 weeks',
-      followUpDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString(),
-    });
-    const agreementData = await agreementResponse.json();
-    if (!agreementData.success) {
-      console.log(`${elapsed()} Agreement creation failed: ${JSON.stringify(agreementData)}`);
-    }
-    const agreementId = agreementData.data?.agreement?.id;
-    console.log(`${elapsed()} User A created agreement: ${agreementId}`);
-
-    // User B confirms the agreement
-    if (agreementId) {
-      console.log(`${elapsed()} User B confirming agreement...`);
-      const confirmAgreementResponse = await apiB.post(
-        `${API_BASE_URL}/api/sessions/${sessionId}/agreements/${agreementId}/confirm`,
-        { confirmed: true }
-      );
-      const confirmAgreementData = await confirmAgreementResponse.json();
-      console.log(`${elapsed()} User B confirmed: ${confirmAgreementData.data?.confirmed}, both confirmed: ${confirmAgreementData.data?.partnerConfirmed}`);
-    }
-
-    // Navigate to Agreement tab via tab selector (no deep-link)
-    await pageA.getByTestId('share-tab-selector-tab-agreement').click();
-    await pageB.getByTestId('share-tab-selector-tab-agreement').click();
-    await Promise.all([pageA.waitForTimeout(500), pageB.waitForTimeout(500)]);
-
-    // Final screenshots
     await pageA.screenshot({ path: 'test-results/stage-3-4-06-agreement-user-a.png' });
     await pageB.screenshot({ path: 'test-results/stage-3-4-06-agreement-user-b.png' });
 
-    // ========================================
-    // Verify final state
-    // ========================================
+    // Verify final state from both sides
     console.log(`${elapsed()} Verifying final state...`);
+    for (const [label, api] of [['User A', apiA], ['User B', apiB]] as const) {
+      const stateResponse = await api.get(`${API_BASE_URL}/api/sessions/${sessionId}/stage4`);
+      expect(stateResponse.ok(), `${label} Stage 4 state`).toBe(true);
+      const state = await stateResponse.json();
+      expect(state.data?.outcome?.kind, `${label} sees the closed shared agreement`).toBe('SHARED_AGREEMENT');
+      expect(state.data?.outcome?.agreements?.length).toBeGreaterThan(0);
 
-    // Get agreements to verify completion
-    const finalAgreementsResponse = await apiA.get(`${API_BASE_URL}/api/sessions/${sessionId}/agreements`);
-    const finalAgreementsData = await finalAgreementsResponse.json();
-    const agreements = finalAgreementsData.data?.agreements || [];
-
-    console.log(`${elapsed()} Final agreements: ${agreements.length}`);
-    expect(agreements.length).toBeGreaterThan(0);
-
-    for (const agreement of agreements) {
-      console.log(`${elapsed()} Agreement ${agreement.id}: status=${agreement.status}, agreedByMe=${agreement.agreedByMe}, agreedByPartner=${agreement.agreedByPartner}`);
-
-      // Verify both parties agreed on each agreement
-      expect(agreement.agreedByMe).toBe(true);
-      expect(agreement.agreedByPartner).toBe(true);
+      const tendingResponse = await api.get(`${API_BASE_URL}/api/sessions/${sessionId}/tending`);
+      expect(tendingResponse.ok(), `${label} Tending list`).toBe(true);
+      const tending = await tendingResponse.json();
+      expect(tending.data?.entries?.length ?? 0, `${label} has scheduled Tending`).toBeGreaterThan(0);
     }
 
     // Take final screenshots

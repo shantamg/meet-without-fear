@@ -17,7 +17,7 @@ status: living
   - SDK: `@clerk/express` (backend), `@clerk/clerk-expo` (mobile), `@clerk/nextjs` (website)
   - Auth: `CLERK_SECRET_KEY` (backend), `CLERK_PUBLISHABLE_KEY` (mobile/website)
   - Implementation: JWT token verification in `backend/src/middleware/auth.ts`
-  - Tokens stored in Clerk; user records synced to Prisma DB with `clerkId` reference
+  - Tokens stored in Clerk; a user signs in through a `user_identity` row (provider `clerk`, subject = the Clerk user id; work-k5fk.1)
 
 **AI & Large Language Models:**
 - AWS Bedrock - Claude models for AI responses
@@ -53,8 +53,9 @@ status: living
   - SDK: `ably` (backend and mobile)
   - Auth: `ABLY_API_KEY` (backend only). Mobile fetches short-lived tokens from the backend via `GET /api/v1/auth/ably-token` (`mobile/src/lib/ably.ts` calls the API client with the relative path `'/auth/ably-token'`, which picks up the `/api/v1` base URL). The client prefers a full JWT `token` in the response over an Ably `tokenRequest` to avoid an extra round-trip.
   - Channel format: `meetwithoutfear:session:${sessionId}` and `meetwithoutfear:user:${userId}` (see `shared/src/dto/realtime.ts`)
+  - Routing (M3, review 2026-12-10): the session channel reaches both partners' devices, so it carries only what both may know. An event addressed to one participant (`forUserId`, or an inline message's `forUserId`) is published on that participant's user channel instead, never on the session channel (`addresseeOf` in `backend/src/services/realtime.ts`), and its member ping (`session.updated`) goes to the addressee only. Mobile's `useRealtime` listens on the user channel too and takes the session events whose `sessionId` is its session; it never handles an addressed event from the session channel. With "Show activity status" off, `partner.activity` and `partner.session_viewed` (and the per-view status ping) are not sent, and `partner.share_tab_viewed` is not sent (its read-receipt ping still is).
   - 57 event types (54 `SessionEventType` + 3 `UserEventType`) across session, user, empathy, and system events
-  - Audit stream channel: `ai-audit-stream` (when `ENABLE_AUDIT_STREAM=true`)
+  - Audit stream channel: `ai-audit-stream` (when `ENABLE_AUDIT_STREAM=true`). `context.updated` goes here, not on the session channel; the status dashboard filters it by session.
   - Fire-and-forget message patterns for non-blocking event publishing
   - Circuit breaker integration: `ablyCircuitBreaker` in `publishSessionEvent()` and `publishUserEvent()` — fast-fails when Ably is in OPEN state, records success/failure for state tracking
   - **Event payload contract**: `shared/src/contracts/realtime.ts` is the single source of truth for what each event carries. It maps every `SessionEventType` and `UserEventType` to a zod payload schema, in the same shape as the SSE contract in `shared/src/contracts/stream.ts`. Two tiers are derived from one shape declaration per event:
@@ -89,9 +90,11 @@ status: living
 **Push Notifications:**
 - Expo Push Service - Mobile push notifications
   - SDK: `expo-server-sdk`
-  - Tokens: Stored in `User.pushToken` in database
-  - Fallback: Ably realtime messages when push unavailable
-  - File: `backend/src/services/push.ts`
+  - Tokens: one `user_device` row per install, bound to the Clerk sign-in that registered it; sent to only while
+    that sign-in is active and the token was registered within 90 days (`backend/src/services/push-session-gate.ts`,
+    `docs/backend/api/auth.md`)
+  - The realtime event is published first; the push is sent after it, never awaited by the request
+  - Files: `backend/src/services/push.ts`, `backend/src/services/push-session-gate.ts`
 
 **Analytics & Monitoring:**
 - Mixpanel - Event analytics
@@ -152,7 +155,7 @@ status: living
   - Mobile: `@clerk/clerk-expo` with session-based auth
   - Website: `@clerk/nextjs` with Next.js middleware
   - Token flow: Mobile gets JWT from Clerk, passes in `Authorization: Bearer` header to API
-  - User sync: Clerk user created/updated → Prisma User record upserted with `clerkId`
+  - User sync: no Clerk webhooks; the auth middleware creates the `user` row and its `user_identity` (provider `clerk`, subject = the Clerk user id) on the first authenticated request, through `mwf_auth`'s `app.create_user`, from the Clerk user's verified primary email only, and never re-binds an existing account by email (see `docs/backend/api/auth.md`)
 
 **Session Handling:**
 - Mobile: Clerk session stored in Expo Secure Store
@@ -165,10 +168,23 @@ status: living
 - Winston structured logger (`backend/src/lib/logger.ts`) with JSON output in production, pretty-print in development
 - Automatic request context injection: turnId, sessionId, userId, requestId
 - Sentry transport: error-level logs forwarded to Sentry via custom SentryTransport
+- Backend Sentry: initialized in `backend/src/server.ts` (`tracesSampleRate: 1.0`, enabled only with `SENTRY_DSN`)
+  - The SDK attaches the incoming request (URL, headers, cookies, body, client ip) to error events, and the URL, client
+    ip, user agent and every header to each request's spans. `beforeSend` and `beforeSendTransaction`
+    (`backend/src/lib/sentry-scrub.ts`) rebuild every event from an allow-list: `request` keeps its method and URL only;
+    `user` is dropped; span attributes, contexts and breadcrumb data are kept only by name; ip, address, user-agent,
+    header, cookie, token and query keys are dropped from `extra` and `tags`; every URL or path in a kept string loses
+    its query and fragment, and invitation ids and topic tags are replaced by `:id` / `:tag` (`logPath`, and the
+    shared `redactTopicTags` over the whole text, since a raw theme has spaces); a UUID under any key naming an
+    invitation, at any depth, is replaced too (shared `redactInvitationRefsDeep`); ip addresses in text are replaced;
+    stack frames keep no local variables. The logger's Sentry transport uses the same client,
+    so the same hooks.
+  - The request log (`app.ts`) and the error log write `logPath(req.path)`: no query, no invitation id, no topic tag.
 - Mobile Sentry: initialized in `mobile/app/_layout.tsx`
   - `sendDefaultPii: false` — prevents automatic PII capture
-  - `beforeSend` hook: strips PII keys from event extras and breadcrumbs before transmission
-  - `beforeBreadcrumb` hook: filters PII from breadcrumbs in real-time
+  - Console breadcrumbs off: `breadcrumbsIntegration({ console: false })` replaces the SDK default, so console lines never reach an event. A mobile lint rule (`mobile/.eslintrc.js`) refuses a console call that logs content
+  - `beforeBreadcrumb`, `beforeSend` and `beforeSendTransaction` run `mobile/src/lib/sentryScrub.ts`: every URL-like string anywhere in the breadcrumb, event or transaction loses its query string and fragment (the TTS text travels as `?text=`); query and client-address attributes are dropped; name keys are stripped from extras and breadcrumb data; invitation ids are redacted
+  - On web, `@sentry/react-native` resolves to `mobile/src/shims/sentry-web.ts`, which sends nothing
   - `tracesSampleRate: 0.2` (20% performance trace sampling)
 - LLM telemetry: `llm-telemetry.ts` tracks token usage, cost, duration per turn
 - Brain Activity: Stored in `BrainActivity` table for audit and cost analysis (brain service)
@@ -187,7 +203,7 @@ status: living
 ## CI/CD & Deployment
 
 **Hosting:**
-- Backend: AWS Lightsail (`us-west-2`), Dockerized Node.js 20 API behind Caddy HTTPS at `api.meetwithoutfear.com`. PostgreSQL 18 with pgvector runs on the same server with no public database port. GitHub Actions deploys through OIDC and S3; see [the AWS runbook](../../infra/aws/README.md).
+- Backend: AWS Lightsail (`us-west-2`), Dockerized Node.js 26 API behind Caddy HTTPS at `api.meetwithoutfear.com`. PostgreSQL 18 with pgvector runs on the same server with no public database port. GitHub Actions deploys through OIDC and S3; see [the AWS runbook](../../infra/aws/README.md).
 - Mobile: Expo EAS (Expo Application Services)
   - iOS distribution: TestFlight → App Store
   - Android distribution: Google Play Store
@@ -228,7 +244,7 @@ status: living
 **Optional env vars (Backend):**
 - `ASSEMBLYAI_API_KEY` - AssemblyAI key for voice transcription (required for `/voice/token` endpoint)
 - `MOCK_LLM=true` - Toggle mock LLM responses for E2E testing
-- `E2E_AUTH_BYPASS=true` - Bypass auth for E2E tests
+- `E2E_AUTH_BYPASS=true` - Bypass auth for E2E tests; honoured only with `NODE_ENV` `development`, `test` or `e2e` (the local replica) (the API refuses to start otherwise)
 - `E2E_FIXTURE_ID` - Use pre-canned responses for E2E tests
 - `ENABLE_PROMPT_LOGGING` - Enable prompt debug logging (dev only, blocked in production)
 - `ENABLE_AUDIT_STREAM` - Enable AI audit stream channel for monitoring
@@ -257,7 +273,16 @@ status: living
 ## Webhooks & Callbacks
 
 **Incoming Webhooks:**
-- Not detected - No webhook receivers implemented for Clerk, Stripe, or other services
+- None. No webhook receivers are implemented for Clerk, Stripe, or other services.
+- Clerk sign-out and push (owner decision 2026-12-14): a push token is bound to the Clerk sign-in that registered it,
+  and before sending, the backend asks Clerk whether that sign-in is still active (`clerkClient.sessions.getSession`,
+  5-minute cache, 2-second lookup timeout; see `docs/backend/api/auth.md`). So a sign-out normally reaches push
+  within about 5 minutes, on the next push attempt. While Clerk cannot be reached, a cached `active` answer is used
+  for up to 60 minutes (`SESSION_STATUS_STALE_MS`), so in an outage a signed-out phone can keep getting pushes for
+  up to an hour. Clearing the token at the moment of sign-out would need a Clerk `session.ended` webhook receiver. That
+  receiver must verify Clerk's Svix signature with a signing secret (a new `CLERK_WEBHOOK_SIGNING_SECRET` in each
+  environment), must reject unsigned or replayed deliveries, and would clear tokens through `mwf_worker`'s
+  only-to-NULL grant. It is not built; it needs the owner to create the endpoint in Clerk and store the secret.
 
 **Outgoing Webhooks:**
 - Not detected - No outbound webhooks to external services

@@ -4,7 +4,7 @@ sidebar_position: 3
 description: All required environment variables for Meet Without Fear services.
 slug: /deployment/environment-variables
 created: 2026-03-11
-updated: 2026-05-25
+updated: 2026-10-19
 status: living
 ---
 # Environment Variables
@@ -45,6 +45,8 @@ All required environment variables for Meet Without Fear services.
 | `APP_DOWNLOAD_URL_IOS` / `APP_DOWNLOAD_URL_ANDROID` | Platform-specific update link opened by the native app. Falls back to `APP_DOWNLOAD_URL`, then `https://meetwithoutfear.com/download`. | `https://meetwithoutfear.com/download` |
 | `APP_LATEST_VERSION` | Human-readable app version returned by `/api/version/check`. | `0.0.1` |
 | `APP_UPDATE_MESSAGE` | Optional override for the update modal body. | Auto-generated |
+| `DASHBOARD_ALLOWED_USER_IDS` / `DASHBOARD_ALLOWED_EMAILS` | Comma-separated Clerk user ids / emails allowed into the Neural Monitor API (`/api/brain/*`). **The monitor's only sign-in check:** a valid Clerk token passes only if its user is on one of these lists. With both unset, every Clerk token gets 403 and the monitor is closed (API-1). Prefer user ids: the email check depends on an `email` claim in the session token. | (none: monitor closed) |
+| `DASHBOARD_API_SECRET` | Local development only: a shared secret accepted in the `X-Dashboard-Secret` header instead of a Clerk token. Do not set in production (a browser bundle can leak it). | (none) |
 
 ## JWT Configuration
 
@@ -76,7 +78,13 @@ Get your API key from [Ably Dashboard](https://ably.com/dashboard).
 
 | Variable | Description |
 |----------|-------------|
-| `DATABASE_URL` | Pooled connection string (for app) |
+| `DATABASE_URL` | Root/migration connection string. Migrations (`prisma.config.ts`, `infra/aws/deploy.sh`) always use it, and every role URL below falls back to it |
+| `APP_DATABASE_URL` | Optional. HTTP request path (`mwf_app`); used by `lib/prisma.ts`. Falls back to `DATABASE_URL` when unset or empty |
+| `AI_DATABASE_URL` | **Required**, fails closed (never falls back to `DATABASE_URL`). The AI (`mwf_ai`, capability `ai_access`): reconciler, facilitator AI/SYSTEM message lines, conversation summarizer and partner-session classifier, brain telemetry. Every AI transaction carries `app.session_scope`; the database refuses an AI write outside it. The API's startup check opens it |
+| `WORKER_DATABASE_URL` | **Required**, fails closed (never falls back to `DATABASE_URL`). Scheduled jobs, notification delivery and Stage 4 closure (`mwf_worker`, capability `worker_access`). The API's startup check opens it |
+| `OPS_DATABASE_URL` | Required for the ops dashboard. `/api/brain/*` (`mwf_ops`, read-only). Does NOT fall back to `DATABASE_URL`: unset, the dashboard routes fail closed (TS-12) |
+| `AUTH_DATABASE_URL` | **Required on the target shape** (work-k5fk.1): `mwf_auth`, the login that runs `app.resolve_user` on every Clerk-signed request and `app.create_user` on a first login. Size its pool like the app's (`connection_limit=12` in `infra/local/up.sh`): every request uses it. Falls back to `DATABASE_URL` when unset, which the startup role guard refuses if it is privileged, and which (as `mwf_app`) has no EXECUTE on either function: every Clerk sign-in would fail |
+| `DB_IDENTITY_BINDING` | **Required: `on`.** Binds the request's user id to every database statement (`set_config('app.current_user_id', …, true)` inside a transaction; `backend/src/lib/prisma-identity.ts`). The API refuses to start with it `off` or unset (work-k5fk.10.5 review F7): the request-path definers (`app.deliver_message`, `app.reach_milestone`, `app.session_set_status`, …) and the identity-bound reads decide on the bound identity. Any value but `on`/`off` fails start-up. Relies on Prisma 7.10 client internals (`keepRequestContextAcrossBatching`). |
 | `TRUST_PROXY` | Exact proxy address (`172.29.0.2`); other clients cannot supply trusted forwarding headers |
 
 ### Connection String Format
@@ -116,7 +124,10 @@ LOG_LEVEL=debug
 Store the preserved production integrations in root-only `/etc/mwf/application.env`.
 Compose fixes `NODE_ENV=production`, `PORT=3000`, and disables `E2E_AUTH_BYPASS`
 and `MOCK_LLM`. `DATABASE_URL` uses `mwf_app@db:5432/mwf` with a bounded
-connection pool. Keep administration credentials in `/etc/mwf/database.env`.
+connection pool. The per-role URLs (`APP_`/`AI_`/`WORKER_`/`OPS_`/`AUTH_DATABASE_URL`) go
+in the same file when they are introduced; Compose passes the whole file through
+`env_file`, so no `compose.yaml` change is needed. Keep administration credentials
+in `/etc/mwf/database.env`.
 No integration secret belongs in Terraform state, GitHub variables or an image.
 
 See [the AWS runbook](../../infra/aws/README.md) for secret delivery, backups,
@@ -176,6 +187,12 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']),
   PORT: z.string().transform(Number).default('3000'),
   DATABASE_URL: z.string().url(),
+  // Per-role URLs: APP_ and AUTH_ fall back to DATABASE_URL; AI_, WORKER_ and OPS_ fail closed (backend/src/lib/database-urls.ts)
+  APP_DATABASE_URL: z.string().url().optional(),
+  AI_DATABASE_URL: z.string().url().optional(), // required at use; fails closed
+  WORKER_DATABASE_URL: z.string().url().optional(), // required at use; fails closed
+  OPS_DATABASE_URL: z.string().url().optional(),
+  AUTH_DATABASE_URL: z.string().url().optional(),
   JWT_SECRET: z.string().min(32),
   JWT_REFRESH_SECRET: z.string().min(32),
   ABLY_API_KEY: z.string(),

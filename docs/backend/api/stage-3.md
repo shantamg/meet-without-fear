@@ -333,6 +333,22 @@ Returns the updated `IdentifiedNeedDTO[]`. The delete path is limited to the cal
 
 ---
 
+## Preview the Share (M7)
+
+The partner never reads a need's label: they read a short AI rewrite of it (`transformNeedForSharing`; the category's fixed line when the model fails or its rewrite carries the label or an evidence quote verbatim). The owner reads that exact text before they share, and the share stores the text they send back (`need_share.shared_text`). The server checks that text (1–200 characters, no label or evidence quote verbatim) but cannot tell its own preview from text an API client wrote: the column holds what the owner confirmed (AR1-8).
+
+```
+POST /api/v1/sessions/:id/needs/share-preview
+```
+
+Returns `PreviewNeedsShareResponse { needs: { needId, sharedText }[] }`, one entry per live need of the caller. Writes nothing. Refused like the share: 400 off Stage 3 or with no live need, `SESSION_NOT_ACTIVE`, 403 once shared. Each call asks the model again, once per live need, so two previews can differ: the share sends back the one the owner was shown.
+
+Limited per user (AR1-7, `needsSharePreviewRateLimit` in `backend/src/middleware/rate-limit.ts`): 5 previews a minute, then **429 `RATE_LIMITED`** until the window passes. The share itself is not limited by it. The e2e auth bypass skips it, like the other route limiters.
+
+The app's Send step calls it, shows "<partner> will read:" with each text in the confirmation, and sends those texts with the share.
+
+---
+
 ## Consent to Share Needs
 
 Consent to share confirmed needs with partner.
@@ -346,8 +362,14 @@ POST /api/v1/sessions/:id/needs/consent
 ```typescript
 interface ConsentShareNeedsRequest {
   needIds: string[];  // Which needs to share
+  // Required. The previewed text of every need in needIds, as the owner was shown it (M7): what the partner reads.
+  sharedTexts: { needId: string; sharedText: string }[];
 }
 ```
+
+Each need is shared with exactly its text from `sharedTexts`, and the model is not asked again. The texts must cover exactly `needIds`, once each, and each must be shareable (not empty, at most 200 characters, no label or evidence quote verbatim); otherwise **400 `VALIDATION_ERROR`** and nothing is shared: the app previews again.
+
+`sharedTexts` is required (AR1-6). A request without it (or with `null`) gets **400 `VALIDATION_ERROR`** ("preview the share … and send back the texts you were shown") and nothing is written: no consent, no `need_share`. The server never rewrites a need at share time, so the partner reads only wording its owner was shown. API clients and test suites call the preview first (`e2e/helpers/test-utils.ts` `shareNeedsAsPreviewed`).
 
 ### Response
 
@@ -357,6 +379,7 @@ interface ConsentShareNeedsResponse {
   sharedAt: string;
   waitingForPartner: boolean;
   needsRevealReady: boolean;
+  sharedNeeds: { needId: string; sharedText: string }[];  // the text shared for each need (M7)
 }
 ```
 
@@ -366,7 +389,7 @@ interface ConsentShareNeedsResponse {
 2. Sets the caller's `needsShared` gate
 3. Notifies clients when both users have consented and the side-by-side reveal is ready
 
-Validation: needIds must reference confirmed needs; at least 1. Consenting sets the caller's `needsShared` gate and moves the caller's Stage-3 status to `GATE_PENDING`. The partner-side check `partnerProgress.gatesSatisfied.needsShared === true` (surfaced via the `hasPartnerSharedNeeds` helper) is what unblocks the needs-validation step.
+Validation: needIds must reference confirmed needs; at least 1. Consenting records the caller's share (`need_share`; `GET /sessions/:id/needs` then reports `sharedAt`). Once every present human has shared, the job writes the session-scoped `needs_validated` and `needs_shared` milestones for all of them (ruling R33) and both move to Stage 4; until then the caller stays IN_PROGRESS in Stage 3 and `needs_shared` is absent from every progress `milestones` map.
 When both partners have sent needs, the backend completes Stage 3 for both sides and opens Stage 4. The legacy `needsValidated` gate is populated automatically for compatibility; there is no second user-facing accuracy confirmation.
 
 ---
@@ -381,7 +404,7 @@ GET /api/v1/sessions/:id/needs/comparison
 
 > **Alias**: `GET /api/v1/sessions/:id/needs/reveal` routes to the same handler for clients using the Stage 3 capture/consent/reveal/validation vocabulary.
 
-Returns each partner's needs grouped for display. This supports the side-by-side reveal and Stage 4 orientation.
+Returns each partner's needs grouped for display. This supports the side-by-side reveal and Stage 4 orientation. Each of the caller's own needs carries `sharedText`: the text the partner reads for it (M7).
 
 ---
 
@@ -449,7 +472,7 @@ To advance from Stage 3 to Stage 4:
 | `needsShared` | Caller consented to share confirmed needs |
 | `needsValidated` | Compatibility gate set automatically once both partners have sent needs |
 
-The partner-side check reads `partnerProgress.gatesSatisfied.needsShared`; there is no standalone `partnerNeedsConfirmed` gate. Stage-3 status transitions: `IN_PROGRESS → GATE_PENDING` (after one side shares needs and waits) → `COMPLETED` (as soon as both partners have shared).
+Who has shared is a fact of `need_share` (the caller's own: `GET /needs` `sharedAt`); `needs_shared` is reached by both at the second share. Stage-3 status transitions: `IN_PROGRESS` → `COMPLETED` (as soon as both partners have shared).
 
 ---
 

@@ -15,7 +15,9 @@ import { reconcilerOfferSharing } from './reconciler-offer-sharing';
 import { reconcilerRefinement } from './reconciler-refinement';
 import { stage3Needs } from './stage-3-needs';
 import { stage4Strategies } from './stage-4-strategies';
+import { stage4PrivateDraft } from './stage-4-private-draft';
 import { testFixture } from './test-fixture';
+import { userAEditFirstJourney } from './user-a-edit-first-journey';
 import { userAFullJourney } from './user-a-full-journey';
 import { userBPartnerJourney } from './user-b-partner-journey';
 
@@ -33,7 +35,9 @@ export {
   reconcilerRefinement,
   stage3Needs,
   stage4Strategies,
+  stage4PrivateDraft,
   testFixture,
+  userAEditFirstJourney,
   userAFullJourney,
   userBPartnerJourney,
 };
@@ -52,7 +56,9 @@ export const fixtureRegistry: Record<string, E2EFixture> = {
   'reconciler-refinement': reconcilerRefinement,
   'stage-3-needs': stage3Needs,
   'stage-4-strategies': stage4Strategies,
+  'stage-4-private-draft': stage4PrivateDraft,
   'test-fixture': testFixture,
+  'user-a-edit-first-journey': userAEditFirstJourney,
   'user-a-full-journey': userAFullJourney,
   'user-b-partner-journey': userBPartnerJourney,
 };

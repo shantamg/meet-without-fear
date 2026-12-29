@@ -61,27 +61,6 @@ export interface RequestConsentResponse {
 }
 
 // ============================================================================
-// Consent Decision
-// ============================================================================
-
-export interface DecideConsentRequest {
-  sessionId: string;
-  consentRequestId: string;
-  decision: ConsentDecision.GRANTED | ConsentDecision.DENIED;
-
-  // Optional: user can edit the transformed content before sharing
-  editedContent?: string;
-}
-
-export interface DecideConsentResponse {
-  recorded: boolean;
-  consentRecord: ConsentRecordDTO;
-
-  // If granted, what was shared (transformed)
-  sharedContent?: ConsentedContentDTO;
-}
-
-// ============================================================================
 // Consented Content (what partner can see)
 // ============================================================================
 
@@ -103,11 +82,15 @@ export interface RevokeConsentRequest {
 }
 
 export interface RevokeConsentResponse {
+  /** The consent is now REVOKED (permanent: consenting again is a new decision). */
   revoked: boolean;
   revokedAt: string;
-
-  // Note: revocation is permanent for this content
-  // Partner will no longer see this content
+  /**
+   * The target had already reached the partner (an empathy statement revealed, shared context delivered, review
+   * feedback sent, a proposal shared): the revocation is recorded but does not take that back. False: nothing had
+   * crossed yet, and the revocation stops it (a need's share is withdrawn). APIB-4.
+   */
+  alreadyDelivered: boolean;
 }
 
 // ============================================================================

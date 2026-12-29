@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useState, useRef } from "react";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useParams } from "next/navigation";
 import { useAuth, useUser, useClerk, SignIn } from "@clerk/nextjs";
 import Link from "next/link";
 import {
@@ -14,12 +14,24 @@ import {
   ArrowRight,
   Download,
 } from "lucide-react";
-import { getInvitation, acceptInvitation, InvitationDetails } from "@/lib/api";
+import {
+  getInvitation,
+  acceptInvitation,
+  declineInvitation,
+  invitationOpenAction,
+  InvitationDetails,
+  InvitationClaimedError,
+} from "@/lib/api";
 import {
   trackInvitationViewed,
   trackInvitationAccepted,
   trackAppDownload,
 } from "@/lib/mixpanel";
+import {
+  clearInvitationSignInMarker,
+  invitationSignInStartedHere,
+  markInvitationSignInStarted,
+} from "@/lib/invitation-sign-in-marker";
 
 const PENDING_INVITATION_KEY = "pending_invitation_id";
 
@@ -29,9 +41,12 @@ type InvitationState =
   | "expired"
   | "accepted"
   | "declined"
+  | "claimed"
   | "signing_out"
   | "needs_auth"
+  | "confirm"
   | "accepting"
+  | "declining"
   | "success"
   | "error";
 
@@ -45,12 +60,7 @@ export default function InvitationPage() {
 
 function InvitationPageInner() {
   const params = useParams();
-  const router = useRouter();
-  const searchParams = useSearchParams();
   const invitationId = params.id as string;
-
-  // Detect if user just returned from OAuth redirect (query param survives cross-domain redirects on mobile)
-  const isReturningFromOAuth = searchParams.get("returning") === "1";
 
   const { isSignedIn, isLoaded: isAuthLoaded, getToken } = useAuth();
   const { user } = useUser();
@@ -61,10 +71,15 @@ function InvitationPageInner() {
   const [error, setError] = useState<string | null>(null);
   const [hasSignedOut, setHasSignedOut] = useState(false);
   const hasTrackedView = useRef(false);
+  // work-k5fk.35 C2: the accept runs once per page. An in-place Clerk sign-in changes isSignedIn/getToken, which
+  // re-runs the fetch below; without this, that re-fetch reset the state to needs_auth mid-accept and the accept
+  // POSTed a second time (the loser showed an error or "Already accepted").
+  const acceptStarted = useRef(false);
 
   // Sign out any existing session when visiting invitation page
   // This ensures invitees start with a fresh auth state
-  // BUT: skip sign-out if user just returned from OAuth (detected via sessionStorage)
+  // BUT: skip sign-out if the visitor is back from the sign-in this page offered for this invitation (M19: the
+  // marker this page wrote, never a query flag the link's author controls)
   useEffect(() => {
     async function ensureSignedOut() {
       console.log("[Invitation] ensureSignedOut check:", { isAuthLoaded, isSignedIn, hasSignedOut });
@@ -78,16 +93,23 @@ function InvitationPageInner() {
         return;
       }
 
-      // Check if user just returned from OAuth - if so, don't sign them out.
-      // Use URL query param (survives mobile cross-domain redirects) with sessionStorage as fallback.
-      const pendingInvitation = sessionStorage.getItem(PENDING_INVITATION_KEY);
-      if ((isReturningFromOAuth || pendingInvitation === invitationId) && isSignedIn) {
+      // Back from the sign-in this page offered for this invitation: keep the new session to accept.
+      if (isSignedIn && invitationSignInStartedHere(invitationId)) {
         console.log("[Invitation] User returned from OAuth, keeping signed in to accept");
         setHasSignedOut(true);
         return;
       }
 
       if (isSignedIn) {
+        // work-k5fk.10.41: the visitor who already claimed this invitation (opened it in the app, signed in
+        // as this account) keeps their session: signed out, the preview is a stranger's — the claim notice.
+        const token = await getToken().catch(() => null);
+        const mine = token ? await getInvitation(invitationId, token).catch(() => null) : null;
+        if (mine?.claimedByYou) {
+          console.log("[Invitation] Signed in as the claimer, keeping the session");
+          setHasSignedOut(true);
+          return;
+        }
         console.log("[Invitation] User is signed in, signing out for fresh auth...");
         setState("signing_out");
         try {
@@ -105,7 +127,7 @@ function InvitationPageInner() {
     }
 
     ensureSignedOut();
-  }, [isAuthLoaded, isSignedIn, signOut, hasSignedOut, invitationId, isReturningFromOAuth]);
+  }, [isAuthLoaded, isSignedIn, signOut, hasSignedOut, invitationId, getToken]);
 
   // Fetch invitation details (only after we've handled sign-out)
   useEffect(() => {
@@ -116,7 +138,7 @@ function InvitationPageInner() {
         console.log("[Invitation] No invitation ID, marking not_found");
         setState("not_found");
         if (!hasTrackedView.current) {
-          trackInvitationViewed("unknown", "not_found");
+          trackInvitationViewed("not_found");
           hasTrackedView.current = true;
         }
         return;
@@ -128,16 +150,26 @@ function InvitationPageInner() {
         return;
       }
 
+      // Once the accept has started, the accept owns the state: a re-fetch must not reset it.
+      if (acceptStarted.current) {
+        console.log("[Invitation] Accept already started, skipping re-fetch");
+        return;
+      }
+
       console.log("[Invitation] Fetching invitation details...");
       try {
-        const data = await getInvitation(invitationId);
+        // Signed in (the claimer, or back from OAuth): the caller's own preview (work-k5fk.10.41).
+        const token = isSignedIn ? await getToken().catch(() => null) : null;
+        const data = await getInvitation(invitationId, token);
         console.log("[Invitation] API response:", data);
+        // The accept may have started while this fetch was in flight.
+        if (acceptStarted.current) return;
 
         if (!data) {
           console.log("[Invitation] No invitation data, marking not_found");
           setState("not_found");
           if (!hasTrackedView.current) {
-            trackInvitationViewed(invitationId, "not_found");
+            trackInvitationViewed("not_found");
             hasTrackedView.current = true;
           }
           return;
@@ -150,32 +182,40 @@ function InvitationPageInner() {
           console.log("[Invitation] Status: EXPIRED");
           setState("expired");
           if (!hasTrackedView.current) {
-            trackInvitationViewed(invitationId, "expired");
+            trackInvitationViewed("expired");
             hasTrackedView.current = true;
           }
         } else if (data.status === "ACCEPTED") {
           console.log("[Invitation] Status: ACCEPTED");
           setState("accepted");
           if (!hasTrackedView.current) {
-            trackInvitationViewed(invitationId, "accepted");
+            trackInvitationViewed("accepted");
             hasTrackedView.current = true;
           }
         } else if (data.status === "DECLINED") {
           console.log("[Invitation] Status: DECLINED");
           setState("declined");
           if (!hasTrackedView.current) {
-            trackInvitationViewed(invitationId, "declined");
+            trackInvitationViewed("declined");
             hasTrackedView.current = true;
           }
         } else {
           console.log("[Invitation] Status: PENDING, needs auth");
           setState("needs_auth");
           if (!hasTrackedView.current) {
-            trackInvitationViewed(invitationId, "pending");
+            trackInvitationViewed("pending");
             hasTrackedView.current = true;
           }
         }
       } catch (err) {
+        if (acceptStarted.current) return;
+        if (err instanceof InvitationClaimedError) {
+          // work-k5fk.10.41: the claim notice. Signed out, it offers sign-in: its claimer, signed in, reads past it.
+          console.log("[Invitation] Claimed by another account than this visitor's");
+          setError(err.message);
+          setState("claimed");
+          return;
+        }
         console.error("[Invitation] Error fetching invitation:", err);
         setError("Failed to load invitation. Please try again.");
         setState("error");
@@ -183,7 +223,7 @@ function InvitationPageInner() {
     }
 
     fetchInvitation();
-  }, [invitationId, hasSignedOut]);
+  }, [invitationId, hasSignedOut, isSignedIn, getToken]);
 
   // Handle accepting invitation after auth
   useEffect(() => {
@@ -207,6 +247,16 @@ function InvitationPageInner() {
         console.log("[Invitation] State is not needs_auth, skipping accept");
         return;
       }
+      if (acceptStarted.current) {
+        console.log("[Invitation] Accept already started, not accepting again");
+        return;
+      }
+      // An addressed invitation (a follow-up's, work-k5fk.38) is never accepted on open: the visitor chooses.
+      if (invitationOpenAction(invitation) === "ask") {
+        setState("confirm");
+        return;
+      }
+      acceptStarted.current = true;
 
       console.log("[Invitation] User signed in, accepting invitation...");
       setState("accepting");
@@ -230,8 +280,9 @@ function InvitationPageInner() {
           console.log("[Invitation] Accept successful!");
           // Clear pending invitation from sessionStorage to prevent redirect loops
           sessionStorage.removeItem(PENDING_INVITATION_KEY);
+          clearInvitationSignInMarker();
           setState("success");
-          trackInvitationAccepted(invitationId, invitation?.invitedBy?.id);
+          trackInvitationAccepted();
         } else {
           console.error("[Invitation] Accept failed:", result.error);
           setError(result.error || "Failed to accept invitation");
@@ -246,6 +297,47 @@ function InvitationPageInner() {
 
     handleAcceptInvitation();
   }, [isAuthLoaded, isSignedIn, invitation, state, invitationId, getToken]);
+
+  // The visitor's own choice on an addressed invitation (work-k5fk.38): Accept runs the usual accept, Decline answers it.
+  async function acceptChosen() {
+    if (acceptStarted.current) return;
+    acceptStarted.current = true;
+    setState("accepting");
+    const token = await getToken();
+    if (!token) {
+      setError("Authentication failed. Please try again.");
+      setState("error");
+      return;
+    }
+    const result = await acceptInvitation(invitationId, token);
+    if (result.success) {
+      sessionStorage.removeItem(PENDING_INVITATION_KEY);
+      clearInvitationSignInMarker();
+      setState("success");
+      trackInvitationAccepted();
+    } else {
+      setError(result.error || "Failed to accept invitation");
+      setState("error");
+    }
+  }
+  async function declineChosen() {
+    setState("declining");
+    const token = await getToken();
+    if (!token) {
+      setError("Authentication failed. Please try again.");
+      setState("error");
+      return;
+    }
+    const result = await declineInvitation(invitationId, token);
+    if (result.success) {
+      sessionStorage.removeItem(PENDING_INVITATION_KEY);
+      clearInvitationSignInMarker();
+      setState("declined");
+    } else {
+      setError(result.error || "Failed to decline invitation");
+      setState("error");
+    }
+  }
 
   // Render based on state
   console.log("[Invitation] Rendering with state:", state, { isSignedIn, isAuthLoaded });
@@ -281,7 +373,21 @@ function InvitationPageInner() {
     );
   }
 
-  if (state === "accepting") {
+  if (state === "claimed") {
+    return <ClaimedState message={error} invitationId={invitationId} canSignIn={!isSignedIn} />;
+  }
+
+  if (state === "confirm") {
+    return (
+      <ConfirmState
+        inviterName={invitation?.invitedBy.name || null}
+        onAccept={acceptChosen}
+        onDecline={declineChosen}
+      />
+    );
+  }
+
+  if (state === "accepting" || state === "declining") {
     return <AcceptingState />;
   }
 
@@ -290,7 +396,8 @@ function InvitationPageInner() {
   }
 
   if (state === "error") {
-    return <ErrorState message={error} onRetry={() => router.refresh()} />;
+    // A full reload: the accept is once per page load (acceptStarted), so a retry starts a fresh page.
+    return <ErrorState message={error} onRetry={() => window.location.reload()} />;
   }
 
   // Default loading
@@ -395,6 +502,48 @@ function AlreadyAcceptedState({ inviterName }: { inviterName: string | null }) {
   );
 }
 
+/** An invitation addressed to this visitor (a follow-up session's, work-k5fk.38): they choose. */
+function ConfirmState({
+  inviterName,
+  onAccept,
+  onDecline,
+}: {
+  inviterName: string | null;
+  onAccept: () => void;
+  onDecline: () => void;
+}) {
+  return (
+    <main className="min-h-screen flex items-center justify-center bg-background p-6">
+      <div className="text-center max-w-md">
+        <h1 className="text-2xl font-bold mb-3">
+          {inviterName ? `${inviterName} invited you to a follow-up` : "You have an invitation"}
+        </h1>
+        <p className="text-muted-foreground mb-6">
+          They started a new session to continue what you worked on together. Join when you are ready.
+        </p>
+        <div className="flex flex-col gap-3">
+          <button
+            type="button"
+            onClick={onAccept}
+            data-testid="invitation-accept"
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-accent px-6 py-3 font-semibold text-white"
+          >
+            Accept
+          </button>
+          <button
+            type="button"
+            onClick={onDecline}
+            data-testid="invitation-decline"
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-6 py-3 text-muted-foreground"
+          >
+            Decline
+          </button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
 function DeclinedState({ inviterName }: { inviterName: string | null }) {
   return (
     <main className="min-h-screen flex items-center justify-center bg-background p-6">
@@ -427,11 +576,6 @@ function AuthRequiredState({
 }) {
   const inviterName = invitation?.invitedBy.name;
 
-  // Store invitation ID before sign-in so we can redirect back after OAuth
-  useEffect(() => {
-    sessionStorage.setItem(PENDING_INVITATION_KEY, invitationId);
-  }, [invitationId]);
-
   return (
     <main className="min-h-screen flex flex-col items-center justify-center bg-background p-6">
       <div className="text-center max-w-md mb-8">
@@ -449,31 +593,91 @@ function AuthRequiredState({
         </p>
       </div>
 
-      <SignIn
-        routing="hash"
-        appearance={{
-          variables: {
-            colorPrimary: "#10b981",
-          },
-          elements: {
-            card: "bg-card border border-border shadow-xl py-6",
-            // Hide Clerk's header (we have our own above)
-            header: "hidden",
-            socialButtonsBlockButton: "border-border hover:bg-card text-foreground",
-            // Hide email form and divider (social-only login)
-            form: "hidden",
-            dividerRow: "hidden",
-            // Hide sign up link and footer
-            footerAction: "hidden",
-            footer: "hidden",
-          },
-          layout: {
-            socialButtonsPlacement: "top",
-            socialButtonsVariant: "blockButton",
-          },
-        }}
-        forceRedirectUrl={`/invitation/${invitationId}?returning=1`}
-      />
+      <InvitationSignIn invitationId={invitationId} />
+    </main>
+  );
+}
+
+/**
+ * The invitation page's Clerk sign-in (social only, our own header above it). It returns to this invitation, and the
+ * marker written here makes the page keep the new session instead of signing it out (M19).
+ */
+function InvitationSignIn({ invitationId }: { invitationId: string }) {
+  // Store invitation ID before sign-in so we can redirect back after OAuth
+  useEffect(() => {
+    sessionStorage.setItem(PENDING_INVITATION_KEY, invitationId);
+    markInvitationSignInStarted(invitationId);
+  }, [invitationId]);
+
+  return (
+    <SignIn
+      routing="hash"
+      appearance={{
+        variables: {
+          colorPrimary: "#10b981",
+        },
+        elements: {
+          card: "bg-card border border-border shadow-xl py-6",
+          // Hide Clerk's header (we have our own above)
+          header: "hidden",
+          socialButtonsBlockButton: "border-border hover:bg-card text-foreground",
+          // Hide email form and divider (social-only login)
+          form: "hidden",
+          dividerRow: "hidden",
+          // Hide sign up link and footer
+          footerAction: "hidden",
+          footer: "hidden",
+        },
+        layout: {
+          socialButtonsPlacement: "top",
+          socialButtonsVariant: "blockButton",
+        },
+      }}
+      forceRedirectUrl={`/invitation/${invitationId}`}
+    />
+  );
+}
+
+/**
+ * work-k5fk.10.41: the invitation was opened by another account than the visitor's (signed out: anyone's). Its
+ * claimer, who opened it in the app, can sign in here: the preview is then fetched with their session
+ * (claimedByYou) and the accept flow follows. Anyone else who signs in sees this notice again, without the offer.
+ */
+function ClaimedState({
+  message,
+  invitationId,
+  canSignIn,
+}: {
+  message: string | null;
+  invitationId: string;
+  canSignIn: boolean;
+}) {
+  const [signingIn, setSigningIn] = useState(false);
+
+  return (
+    <main className="min-h-screen flex flex-col items-center justify-center bg-background p-6">
+      <div className="text-center max-w-md mb-8">
+        <div className="w-20 h-20 rounded-full bg-card flex items-center justify-center mx-auto mb-6">
+          <AlertTriangle className="w-10 h-10 text-warning" />
+        </div>
+        <h1 className="text-2xl font-bold mb-3">Invitation Already Opened</h1>
+        <p className="text-muted-foreground mb-6">
+          {message || "This invitation has already been opened by someone else."}
+        </p>
+        {canSignIn && !signingIn && (
+          <button
+            onClick={() => setSigningIn(true)}
+            className="inline-flex items-center justify-center gap-2 bg-accent text-accent-foreground px-6 py-3 rounded-xl font-semibold hover:bg-accent/90 transition-all"
+          >
+            This was me — sign in
+            <ArrowRight className="w-5 h-5" />
+          </button>
+        )}
+        {canSignIn && signingIn && (
+          <p className="text-muted-foreground text-sm">Sign in with the account you opened it with.</p>
+        )}
+      </div>
+      {canSignIn && signingIn && <InvitationSignIn invitationId={invitationId} />}
     </main>
   );
 }

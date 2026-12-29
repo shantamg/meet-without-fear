@@ -159,34 +159,12 @@ export const runReconcilerRequestSchema = z.object({
 export type RunReconcilerRequest = z.infer<typeof runReconcilerRequestSchema>;
 
 /**
- * Single user's reconciler result
- */
-export const userReconcilerResultSchema = z.object({
-  /** The user who made the empathy guess */
-  guesserId: z.string(),
-  guesserName: z.string(),
-  /** The user being guessed about */
-  subjectId: z.string(),
-  subjectName: z.string(),
-  /** The analysis result */
-  result: reconcilerResultSchema,
-  /** Current status of share offer */
-  shareOfferStatus: z.enum(['NOT_OFFERED', 'OFFERED', 'ACCEPTED', 'DECLINED', 'SKIPPED']),
-  /** When this was analyzed */
-  analyzedAt: z.string(),
-});
-
-export type UserReconcilerResult = z.infer<typeof userReconcilerResultSchema>;
-
-/**
- * Response from running reconciler
+ * Response from running reconciler: readiness only. The analysis itself (what the author got right, missed or
+ * misattributed) paraphrases an attempt its subject may not have seen yet, so it stays with the reconciler: no
+ * response carries it (APIB-1, RLS-1).
  */
 export const runReconcilerResponseSchema = z.object({
   sessionId: z.string(),
-  /** Analysis of how User A understood User B */
-  aUnderstandingB: userReconcilerResultSchema.nullable(),
-  /** Analysis of how User B understood User A */
-  bUnderstandingA: userReconcilerResultSchema.nullable(),
   /** Whether both users have completed Stage 2 */
   bothCompleted: z.boolean(),
   /** Overall readiness to proceed */
@@ -203,45 +181,73 @@ export type RunReconcilerResponse = z.infer<typeof runReconcilerResponseSchema>;
 export const respondToShareOfferRequestSchema = z.object({
   /** Action to take on the share offer */
   action: z.enum(['accept', 'decline', 'refine']),
-  /** Refined content (when action is 'refine' or 'accept' with changes) */
+  /**
+   * With 'refine': what the subject wants changed. The rewrite comes back as `suggestedContent` and nothing is
+   * shared; a later 'accept' shares it (M5). Ignored with 'accept': an accept shares the suggestion as shown.
+   */
   refinedContent: z.string().optional(),
+  /**
+   * AR1-12, optional for now: with 'accept', SHA-256 (lowercase hex) of the `suggestedContent` this device showed,
+   * exactly as the API returned it, UTF-8. If the offer's suggestion is no longer that text (a refine on another
+   * device replaced it), the answer is 409 CONFLICT and nothing is shared.
+   */
+  shownSuggestionSha256: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
 });
 
 export type RespondToShareOfferRequest = z.infer<typeof respondToShareOfferRequestSchema>;
+
+/**
+ * The longest context a subject may share through the refinement chat (AR2-10), in characters: the same bound as an
+ * empathy draft (contracts/stages.ts), the other text of Stage 2 the partner reads. The column is ciphertext and sets
+ * no limit of its own.
+ */
+export const REFINEMENT_CONTENT_MAX = 2000;
+
+/** POST /sessions/:id/reconciler/refinement/finalize: the offer, and the text to share (trimmed). */
+export const refinementFinalizeRequestSchema = z.object({
+  offerId: z.string().uuid(),
+  content: z.string().trim().min(1, 'Content is required').max(REFINEMENT_CONTENT_MAX, 'Content too long'),
+});
+
+export type RefinementFinalizeRequest = z.infer<typeof refinementFinalizeRequestSchema>;
 
 /**
  * Response after responding to share offer
  */
 export const respondToShareOfferResponseSchema = z.object({
   /** Status after response */
-  status: z.enum(['ACCEPTED', 'DECLINED', 'shared', 'declined']),
+  status: z.enum(['ACCEPTED', 'DECLINED', 'shared', 'declined', 'refined']),
   /** If accepted, what was shared */
   sharedContent: z.string().nullable(),
+  /** 'refined': the rewritten suggestion, shown to the subject; nothing was shared (M5) */
+  suggestedContent: z.string().nullable().optional(),
   /** Message confirming the action */
   confirmationMessage: z.string().optional(),
   /** Whether guesser was updated */
   guesserUpdated: z.boolean().optional(),
   /** The "what you shared" message (for optimistic UI replacement) */
-  sharedMessage: z.object({
-    id: z.string(),
-    content: z.string(),
-    stage: z.number(),
-    timestamp: z.string(),
-  }).optional(),
+  sharedMessage: z
+    .object({
+      id: z.string(),
+      content: z.string(),
+      stage: z.number(),
+      timestamp: z.string(),
+    })
+    .optional(),
 });
 
 export type RespondToShareOfferResponse = z.infer<typeof respondToShareOfferResponseSchema>;
 
 /**
- * Reconciler status for a session
+ * Reconciler status for a session: the flags that drive the flow, never the analysis (APIB-1, RLS-1).
  */
 export const reconcilerStatusResponseSchema = z.object({
   sessionId: z.string(),
   /** Whether reconciler has run */
   hasRun: z.boolean(),
-  /** Results for each direction */
-  aUnderstandingB: userReconcilerResultSchema.nullable(),
-  bUnderstandingA: userReconcilerResultSchema.nullable(),
   /** Whether any sharing offers are pending */
   pendingShareOffers: z.number(),
   /** Whether ready to proceed to Stage 3 */

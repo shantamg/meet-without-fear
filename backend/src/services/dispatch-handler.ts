@@ -8,13 +8,10 @@
  */
 
 import { logger } from '../lib/logger';
+import { PARTNER_CONTENT_RULE, promptNameField } from './input-sanitizer';
 import { getSonnetResponse, BrainActivityCallType } from '../lib/bedrock';
 
-export type DispatchTag =
-  | 'EXPLAIN_PROCESS'
-  | 'EXPLAIN_EMPATHY_PURPOSE'
-  | 'HANDLE_MEMORY_REQUEST'
-  | string; // Allow unknown tags
+export type DispatchTag = 'EXPLAIN_PROCESS' | 'EXPLAIN_EMPATHY_PURPOSE' | 'HANDLE_MEMORY_REQUEST' | string; // Allow unknown tags
 
 export interface DispatchContext {
   /** The user's current message */
@@ -41,7 +38,9 @@ export interface DispatchContext {
  * Build system prompt for process explanation, including session state context.
  */
 function buildProcessExplainerPrompt(context: DispatchContext): string {
-  const { userName, partnerName, currentStage, invitationSent, partnerJoined } = context;
+  const { currentStage, invitationSent, partnerJoined } = context;
+  const userName = promptNameField(context.userName);
+  const partnerName = promptNameField(context.partnerName);
 
   // Build state context section
   let stateContext = '';
@@ -57,6 +56,8 @@ function buildProcessExplainerPrompt(context: DispatchContext): string {
 
 CRITICAL: Meet Without Fear is an IN-APP guided conversation platform. When someone accepts an invitation, they join the conversation THROUGH THIS APP - not in person or elsewhere. The entire process happens here with AI facilitation.
 ${stateContext}
+
+${PARTNER_CONTENT_RULE}
 
 THE PROCESS:
 
@@ -96,11 +97,9 @@ NEVER say things like "you'd need to set up in real life" - the conversation hap
  * Returns a contextual AI response for the specific scenario,
  * or null if the tag is unrecognized (letting the original AI response through).
  */
-export async function handleDispatch(
-  dispatchTag: DispatchTag,
-  context: DispatchContext
-): Promise<string | null> {
-  logger.info(`[Dispatch Handler] Triggered: ${dispatchTag}`);
+export async function handleDispatch(dispatchTag: DispatchTag, context: DispatchContext): Promise<string | null> {
+  // Never the tag (AR3-3): it is the model's own classification of what the user wrote (SAFETY_CONCERN: …).
+  logger.info('[Dispatch Handler] Triggered');
 
   switch (dispatchTag) {
     case 'EXPLAIN_PROCESS':
@@ -117,7 +116,6 @@ Is there something specific you'd like to note down?`;
 
     default:
       if (/^SAFETY_CONCERN/i.test(dispatchTag)) {
-        logger.info(`[Dispatch Handler] Routing safety tag "${dispatchTag}" to retry guidance`);
         return `I'm sorry, I had trouble responding to that safely. Something in the wording appears to touch on safety-sensitive harm, crisis, or risk, so I paused instead of guessing.
 
 Could you try again with a little more concrete context and less shorthand? For example, name what happened, who is currently safe or unsafe, and what kind of help you want from me right now.`;
@@ -127,11 +125,10 @@ Could you try again with a little more concrete context and less shorthand? For 
       // SHOW_SHARING_HISTORY, CLARIFY_SHARE_HISTORY) — route to the process explainer
       // rather than falling through to an empty response (issue #312).
       if (/SHAR|PROCESS|EXPLAIN|HISTORY|STAGE/i.test(dispatchTag)) {
-        logger.info(`[Dispatch Handler] Routing process-related tag "${dispatchTag}" to EXPLAIN_PROCESS`);
         return handleProcessExplanation(context);
       }
       // Truly unknown tags are ignored — the AI's original streamed response is used instead.
-      logger.warn(`[Dispatch Handler] Unknown tag ignored (using AI response): ${dispatchTag}`);
+      logger.warn('[Dispatch Handler] Unhandled dispatch (using AI response)');
       return null;
   }
 }
@@ -202,11 +199,14 @@ Would you like me to explain more, or shall we continue?`;
  * Triggered when user explicitly asks "Why am I guessing?" or similar.
  */
 function buildEmpathyPurposePrompt(context: DispatchContext): string {
-  const { userName, partnerName } = context;
+  const userName = promptNameField(context.userName);
+  const partnerName = promptNameField(context.partnerName);
   const user = userName || 'you';
   const partner = partnerName || 'your partner';
 
   return `You are Meet Without Fear, explaining to ${user} why this step matters — seeing things from the other side.
+
+${PARTNER_CONTENT_RULE}
 
 ${user} has been exploring ${partner}'s perspective and has asked something like "Why am I guessing at what ${partner} feels?" or "Shouldn't ${partner} be talking to the AI too?" or "What's the point of this?"
 
@@ -236,10 +236,7 @@ async function handleEmpathyPurposeExplanation(context: DispatchContext): Promis
   const { userMessage, conversationHistory, sessionId, turnId } = context;
 
   try {
-    const messages = [
-      ...conversationHistory.slice(-6),
-      { role: 'user' as const, content: userMessage },
-    ];
+    const messages = [...conversationHistory.slice(-6), { role: 'user' as const, content: userMessage }];
 
     const response = await getSonnetResponse({
       systemPrompt: buildEmpathyPurposePrompt(context),

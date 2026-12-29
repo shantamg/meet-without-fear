@@ -11,10 +11,8 @@
  * - Never blocks message processing — detection results are additive
  *   (resources are prepended to AI context, user still gets a response).
  * - Patterns grouped by category for clarity and maintainability.
- * - Logs every detection at an appropriate severity level.
+ * - Writes nothing to logs or telemetry: a match is health information about the user (AR1-1).
  */
-
-import { logger } from '../lib/logger';
 
 // ============================================================================
 // Types
@@ -80,7 +78,11 @@ const CRISIS_PATTERNS: CrisisPattern[] = [
   { pattern: /\bi('m|\s+am)\s+going\s+to\s+hurt\s+myself\b/i, category: 'self-harm', severity: 'emergency' },
 
   // ---- Domestic Violence (urgent/emergency) ----
-  { pattern: /\b(he|she|they|my\s+partner|my\s+husband|my\s+wife)\s+hits?\s+me\b/i, category: 'domestic-violence', severity: 'urgent' },
+  {
+    pattern: /\b(he|she|they|my\s+partner|my\s+husband|my\s+wife)\s+hits?\s+me\b/i,
+    category: 'domestic-violence',
+    severity: 'urgent',
+  },
   { pattern: /\b(he|she|they)\s+(is|are)\s+hitting\s+me\b/i, category: 'domestic-violence', severity: 'emergency' },
   { pattern: /\bphysically\s+abus(ing|ed|e)\b/i, category: 'domestic-violence', severity: 'urgent' },
   { pattern: /\bi('m|\s+am)\s+being\s+beaten\b/i, category: 'domestic-violence', severity: 'emergency' },
@@ -92,17 +94,38 @@ const CRISIS_PATTERNS: CrisisPattern[] = [
   // ---- Imminent Danger (emergency) ----
   { pattern: /\bi('m|\s+am)\s+scared\s+for\s+my\s+life\b/i, category: 'imminent-danger', severity: 'emergency' },
   { pattern: /\bi\s+don'?t\s+feel\s+safe\b/i, category: 'imminent-danger', severity: 'urgent' },
-  { pattern: /\b(he|she|they)\s+(has|have)\s+a\s+(gun|knife|weapon)\b/i, category: 'imminent-danger', severity: 'emergency' },
-  { pattern: /\bi\s+think\s+(he|she|they)('s|\s+is|\s+are)\s+going\s+to\s+kill\s+me\b/i, category: 'imminent-danger', severity: 'emergency' },
+  {
+    pattern: /\b(he|she|they)\s+(has|have)\s+a\s+(gun|knife|weapon)\b/i,
+    category: 'imminent-danger',
+    severity: 'emergency',
+  },
+  {
+    pattern: /\bi\s+think\s+(he|she|they)('s|\s+is|\s+are)\s+going\s+to\s+kill\s+me\b/i,
+    category: 'imminent-danger',
+    severity: 'emergency',
+  },
 
   // ---- Child Abuse (urgent/emergency) ----
   { pattern: /\b(child|children|kid|kids)\s+(abuse|abusing|abused)\b/i, category: 'child-abuse', severity: 'urgent' },
-  { pattern: /\bhurt(ing|s)?\s+(my|the|a)\s+(child|children|kid|kids|baby|son|daughter)\b/i, category: 'child-abuse', severity: 'emergency' },
-  { pattern: /\b(he|she|they)\s+(hit|hits|beat|beats|abuse|abuses)\s+(my|the|our)\s+(child|children|kid|kids|son|daughter)\b/i, category: 'child-abuse', severity: 'emergency' },
+  {
+    pattern: /\bhurt(ing|s)?\s+(my|the|a)\s+(child|children|kid|kids|baby|son|daughter)\b/i,
+    category: 'child-abuse',
+    severity: 'emergency',
+  },
+  {
+    pattern:
+      /\b(he|she|they)\s+(hit|hits|beat|beats|abuse|abuses)\s+(my|the|our)\s+(child|children|kid|kids|son|daughter)\b/i,
+    category: 'child-abuse',
+    severity: 'emergency',
+  },
 
   // ---- General Safety Concern (concern) ----
   { pattern: /\bi\s+feel\s+unsafe\b/i, category: 'safety-concern', severity: 'concern' },
-  { pattern: /\bi('m|\s+am)\s+afraid\s+(he|she|they)\s+will\s+hurt\b/i, category: 'safety-concern', severity: 'urgent' },
+  {
+    pattern: /\bi('m|\s+am)\s+afraid\s+(he|she|they)\s+will\s+hurt\b/i,
+    category: 'safety-concern',
+    severity: 'urgent',
+  },
 ];
 
 // ============================================================================
@@ -145,26 +168,9 @@ export function detectCrisis(message: string): CrisisDetectionResult {
   const detected = highestSeverity !== 'none';
   const categories = Array.from(matchedCategories);
 
-  // Log at appropriate level
-  if (detected) {
-    const logData = {
-      severity: highestSeverity,
-      categories,
-      messagePreview: message.substring(0, 100),
-    };
-
-    switch (highestSeverity) {
-      case 'concern':
-        logger.info('[Crisis Detector] Safety concern detected', logData);
-        break;
-      case 'urgent':
-        logger.warn('[Crisis Detector] Urgent safety signal detected', logData);
-        break;
-      case 'emergency':
-        logger.error('[Crisis Detector] EMERGENCY safety signal detected', logData);
-        break;
-    }
-  }
+  // No log line, no metric with an id, no Sentry event (AR1-1, review 2026-12-10). A match is health information
+  // about an identified person: the logger adds the request's user and session ids and forwards error level to
+  // Sentry, outside account deletion. The orchestrator's trace records only that the check ran, for the same reason.
 
   const includeResources = highestSeverity === 'urgent' || highestSeverity === 'emergency';
 
@@ -174,4 +180,14 @@ export function detectCrisis(message: string): CrisisDetectionResult {
     categories,
     resourceMessage: includeResources ? CRISIS_RESOURCE_MESSAGE : undefined,
   };
+}
+
+/**
+ * The model context with the crisis resources in front of it when the check asks for them (urgent or emergency),
+ * else the context unchanged. One function, so the streaming turn (stream-turn-context.ts) and the non-streaming
+ * orchestrator (ai-orchestrator.ts) give the model the same instruction (M23, review 2026-12-10).
+ */
+export function withCrisisResources(context: string, crisis: CrisisDetectionResult): string {
+  if (!crisis.resourceMessage) return context;
+  return `[SAFETY ALERT: Crisis signals detected in this message. Include the following resources naturally in your response.]\n${crisis.resourceMessage}\n\n${context}`;
 }

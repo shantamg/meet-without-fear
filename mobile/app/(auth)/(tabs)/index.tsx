@@ -12,6 +12,7 @@
 
 import { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import {
+  Alert,
   Animated,
   View,
   Text,
@@ -32,8 +33,13 @@ import { SessionStatus, type SessionSummaryDTO } from '@meet-without-fear/shared
 
 import { useAuth } from '@/src/hooks/useAuth';
 import { useBiometricAuth, usePendingInvitation, useSessionDrawer } from '@/src/hooks';
-import { useInvitationDetails } from '@/src/hooks/useInvitation';
-import { useSessions, useAcceptInvitation } from '../../../src/hooks/useSessions';
+import {
+  describeAcceptInvitationError,
+  describeDeclineInvitationError,
+  useInvitationDetails,
+} from '@/src/hooks/useInvitation';
+import { useSessions, useAcceptInvitation, useDeclineInvitation } from '../../../src/hooks/useSessions';
+import { invitationOpenAction } from '@/src/utils/invitationOpenAction';
 import { useUnreadSessionCount } from '@/src/hooks/useUnreadSessionCount';
 import { BiometricPrompt, SessionDrawer } from '../../../src/components';
 import { designFonts, useAppAppearance } from '@/src/theme';
@@ -62,9 +68,18 @@ export default function HomeScreen() {
     setIsComposerFocused(false);
   }, []);
 
-  // Check for pending invitation from deep link
-  const { pendingInvitation, isLoading: isPendingLoading, clearInvitation } = usePendingInvitation();
-  const { invitation } = useInvitationDetails(pendingInvitation);
+  // An invitation opened while signed out, kept for after sign-in with how its link arrived (AR1-2, M19). Opening
+  // (acknowledging) it claims it and shows the inviter this user's name, so that waits for a tap unless the link was
+  // the verified https link.
+  const {
+    pendingInvitation,
+    pendingOrigin,
+    isLoading: isPendingLoading,
+    clearInvitation,
+  } = usePendingInvitation();
+  const { invitation } = useInvitationDetails(pendingInvitation, {
+    waitForAnswer: pendingOrigin !== 'verified-link',
+  });
 
   // Accept invitation mutation
   const acceptInvitation = useAcceptInvitation({
@@ -72,11 +87,39 @@ export default function HomeScreen() {
       await clearInvitation();
       router.push(`/session/${data.session.id}`);
     },
-    onError: async () => {
-      // Clear the pending invitation on error (e.g., expired, already accepted)
-      await clearInvitation();
+    onError: async (error) => {
+      // Say why (work-k5fk.35 C10): claimed by someone else, invitations turned off, the session full, a live
+      // session with this person already, expired. A refusal clears the invitation; a transient failure keeps it.
+      const { message, keepPending } = describeAcceptInvitationError(error);
+      Alert.alert("Couldn't accept the invitation", message);
+      if (!keepPending) await clearInvitation();
     },
   });
+
+  const declineInvitation = useDeclineInvitation({
+    onSuccess: async () => {
+      await clearInvitation();
+    },
+    onError: async (error) => {
+      const { message, keepPending } = describeDeclineInvitationError(error);
+      Alert.alert("Couldn't decline the invitation", message);
+      if (!keepPending) await clearInvitation();
+    },
+  });
+
+  // The verified https link is accepted with no tap, as when it opens the invitation screen signed in (owner's
+  // decision); once per invitation, so a refusal is not sent again. Any other origin waits for Accept or Decline.
+  const pendingAction = invitationOpenAction(
+    invitation && invitation.id === pendingInvitation ? invitation : null,
+    true,
+    pendingOrigin
+  );
+  const autoAcceptedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pendingInvitation || pendingAction !== 'accept' || autoAcceptedFor.current === pendingInvitation) return;
+    autoAcceptedFor.current = pendingInvitation;
+    acceptInvitation.mutate({ invitationId: pendingInvitation });
+  }, [pendingInvitation, pendingAction, acceptInvitation]);
 
   // Wait for auth, sessions, and pending invitation check to load
   const isLoading = isAuthLoading || isSessionsLoading || isPendingLoading;
@@ -176,6 +219,12 @@ export default function HomeScreen() {
   const handleAcceptInvitation = () => {
     if (pendingInvitation) {
       acceptInvitation.mutate({ invitationId: pendingInvitation });
+    }
+  };
+
+  const handleDeclineInvitation = () => {
+    if (pendingInvitation) {
+      declineInvitation.mutate({ invitationId: pendingInvitation });
     }
   };
 
@@ -280,6 +329,17 @@ export default function HomeScreen() {
                         <Text style={styles.actionSub}>Join the conversation when you are ready</Text>
                       </View>
                       <ArrowRight color={palette.textFaint} size={16} />
+                    </TouchableOpacity>
+                  )}
+                  {hasPendingInvitation && (
+                    <TouchableOpacity
+                      style={styles.declineInvitationLink}
+                      onPress={handleDeclineInvitation}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Decline ${inviterName}'s invitation`}
+                      disabled={declineInvitation.isPending || acceptInvitation.isPending}
+                    >
+                      <Text style={styles.declineInvitationText}>Decline</Text>
                     </TouchableOpacity>
                   )}
 
@@ -682,6 +742,16 @@ const makeStyles = (palette: ReturnType<typeof useAppAppearance>['palette']) =>
     content: {
       flex: 1,
       paddingHorizontal: 16,
+    },
+    declineInvitationLink: {
+      alignSelf: 'flex-start',
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+    },
+    declineInvitationText: {
+      color: palette.textMuted,
+      fontSize: 13,
+      fontFamily: designFonts.sans,
     },
     processLink: {
       alignSelf: 'flex-start',

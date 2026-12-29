@@ -4,7 +4,7 @@
  * Re-exports all helper functions for convenient imports.
  */
 
-export { createAuthHeaders, getE2EHeaders } from './auth';
+export { createAuthHeaders, e2eUserIdForEmail, getE2EHeaders } from './auth';
 export { cleanupE2EData } from './cleanup';
 export { SessionBuilder, setupSession } from './session-builder';
 export type { TargetStage, UserConfig, SessionSetupResult } from './session-builder';
@@ -15,7 +15,11 @@ export {
   createUserContext,
   handleMoodCheck,
   navigateToSession,
-  navigateToShareFromSession,
+  openShareTopicDrawer,
+  waitForShareTopicPanel,
+  shareFromShareTopicDrawer,
+  declineShareTopic,
+  waitForSharedContextViewed,
   signCompact,
   completeInviterInvitationFlow,
   confirmInvitationTopicAndContinue,
@@ -25,7 +29,12 @@ export {
   waitForNeedsReveal,
   confirmSideBySideRevealAndValidation,
   expectNeedsComparisonFromApi,
+  shareNeedsAsPreviewed,
   waitForStage,
+  waitForMilestone,
+  draftAndShareStage4Proposal,
+  submitAndShareStage4Selections,
+  closeStage4WithSharedAgreement,
 } from './test-utils';
 export { TwoBrowserHarness, waitForPartnerUpdate } from './two-browser-harness';
 export type { TwoBrowserConfig } from './two-browser-harness';

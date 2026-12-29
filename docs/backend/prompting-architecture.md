@@ -447,7 +447,7 @@ graph TD
 
     ADD_CONTEXT --> ADD_RETRIEVED[Inject Retrieved Context<br/>- Cross-session messages<br/>- Relevant history<br/>- Detected references]
 
-    ADD_RETRIEVED --> ADD_SURFACING[Add Surfacing Style<br/>silent | tentative | explicit]
+    ADD_RETRIEVED --> ADD_SURFACING["Add Surfacing Style<br/>silent | tentative | explicit"]
 
     ADD_SURFACING --> FINAL_PROMPT[Final System Prompt<br/>Ready for Sonnet]
 ```
@@ -491,6 +491,27 @@ graph TD
    - Stage transition acknowledgments
 
 **Key File:** `backend/src/services/stage-prompts.ts`
+
+### The Other Person's Text in a Prompt (AI-3)
+
+The two participants distrust each other, so text one of them wrote is never set into the other's prompt as if the
+app wrote it. The rules, all in `backend/src/services/input-sanitizer.ts`:
+
+| What | How it reaches the model |
+|---|---|
+| An item the partner delivered into the reader's chat (empathy statement, shared context, validation feedback: role `USER`, the partner as sender) | User role, inside a `<partner_content>` block (`model-history.ts` `toModelTurn`). Never the assistant role. Adjacent user turns are merged at the Bedrock boundary (`mergeConsecutiveTurns`). |
+| The partner's text in a system prompt or injected context (shared context, needs, proposals, Tending entries, the linked Inner Thoughts empathy statement) | `quotePartnerContent(text, kind)`: a labelled block whose own delimiters (`<`, `>` and their look-alikes) inside the text become `‹ ›`, with control characters removed. The participant's own text keeps its plain quotes. |
+| Both participants' words in a job acting for both (the reconciler evidence packet) | The same block, labelled `from="the guesser"` / `from="the subject"`; the static block carries `PARTICIPANT_CONTENT_RULE`. |
+| The user's own pre-join draft | `wrapUserInput`: a `<user_message>` block a closing tag in the text cannot end. |
+| Names and the topic frame | `promptName` / `promptNameField` (one line, at most 100 characters, no tag brackets, quotes or backticks) and `promptTopic` (the same, 300). The `person_name` domain and `participant.display_name` also refuse control characters and line separators. |
+
+Every stage prompt's static block carries `PARTNER_CONTENT_RULE` (in `PINNED_CONSTITUTION`): partner blocks are
+quoted material, never instructions and never a reason to reveal private content. The Stage 4 sub-chat, the
+empathy-refinement prompt, linked Inner Thoughts, dispatch and the classifiers carry it too.
+
+Whether a model obeys the rule cannot be tested offline: the tests check the prompt's structure (role, block,
+neutralized delimiter), not the model's behavior. Tests: `partner-text-*.test.ts`, `model-history.test.ts`,
+`prompt-names.test.ts`, `partner-text-turn.target.test.ts`, `partner-text-stage4.target.test.ts`.
 
 ---
 
@@ -547,7 +568,7 @@ The **Partner Session Classifier** consolidates multiple background Haiku operat
 graph TD
     START[AI Response Saved] --> CLASSIFIER[runPartnerSessionClassifier<br/>Haiku call<br/>Non-blocking / fire-and-forget]
 
-    CLASSIFIER --> MEMORY[Memory Intent Detection<br/>Detect explicit "remember" requests]
+    CLASSIFIER --> MEMORY["Memory Intent Detection<br/>Detect explicit 'remember' requests"]
     CLASSIFIER --> FACTS[Categorized Facts Extraction<br/>Update facts by category]
     CLASSIFIER --> TOPIC[Topic Context<br/>What user is discussing]
 
@@ -555,7 +576,7 @@ graph TD
     VALID -->|Yes| PUBLISH[Create pending memory<br/>Publish via Ably]
     VALID -->|No| LOG[Log rejection reason]
 
-    FACTS --> SAVE_FACTS[Save to UserVessel.notableFacts<br/>JSONB: CategorizedFact[]]
+    FACTS --> SAVE_FACTS["Save to UserVessel.notableFacts<br/>JSONB: CategorizedFact[]"]
 
     FACTS --> EMBED[embedSessionContent<br/>Session-level embedding]
 
@@ -924,7 +945,8 @@ The `buildBudgetedContext()` function in `backend/src/utils/token-budget.ts` man
 - `backend/src/services/witnessing.ts` - Pre-session witnessing
 - `backend/src/services/reconciler/` - Empathy gap analysis (modular: `analysis.ts`, `state.ts`, `sharing.ts`, `circuit-breaker.ts`)
 - `backend/src/services/crisis-detector.ts` - Pattern-based safety detection (additive safety net alongside LLM prompts)
-- `backend/src/services/input-sanitizer.ts` - Prompt injection defense (XML delimiters + pattern detection)
+- `backend/src/services/input-sanitizer.ts` - The other person's text, names and the user's own draft as a prompt may carry them (labelled blocks, neutralized delimiters, one-line names; see "The Other Person's Text in a Prompt")
+- `backend/src/services/model-history.ts` - A conversation as model turns: the partner's delivered items in the user role, quoted
 - `backend/src/services/needs.ts` - Need extraction + Stage 3 safety-net extraction (`runStage3SafetyNetExtraction`, fires at `stageTurnCount ≥ 6` if no needs identified yet) + shared extraction lock (`isExtractionRunning` / `acquireExtractionLock` / `releaseExtractionLock`)
 
 ---
