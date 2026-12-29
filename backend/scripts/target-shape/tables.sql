@@ -2539,6 +2539,8 @@ COMMENT ON COLUMN session_closure.closed_by_user_id IS 'A participant of the row
 COMMENT ON COLUMN session_closure.summary IS 'encrypted (session): how the repair stage ended, from the participant (max 2000) or a code template.';
 -- mwf_app: read only; the closure is the job's.
 GRANT SELECT ON session_closure TO app_access;
+-- mwf_definer: app.closed_individual_commitment_ids reads whether the session is closed.
+GRANT SELECT (session_id) ON session_closure TO mwf_definer;
 -- mwf_worker: stage4-store insertClosureTx (the closure): how the repair stage ended (the three id arrays are
 -- v_session_closure_items)
 GRANT INSERT (session_id, kind, reason, summary, closed_by_user_id, check_in_at, closed_at)

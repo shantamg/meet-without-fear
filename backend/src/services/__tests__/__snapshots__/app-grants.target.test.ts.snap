@@ -302,6 +302,7 @@ session worker_read FOR SELECT TO worker_access USING (true) CHECK (-)
 session worker_touch FOR UPDATE TO worker_access USING ((((id)::uuid = ( SELECT app.session_scope() AS session_scope)) AND (status <> 'ARCHIVED'::session_status))) CHECK (((id)::uuid = ( SELECT app.session_scope() AS session_scope)))
 session_closure [rls true, force true]
 session_closure app_select FOR SELECT TO app_access USING (app.is_member((session_id)::uuid)) CHECK (-)
+session_closure definer_all FOR ALL TO mwf_definer USING (true) CHECK (true)
 session_closure diag_read FOR SELECT TO diag_access USING (true) CHECK (-)
 session_closure worker_session FOR ALL TO worker_access USING (((session_id)::uuid = ( SELECT app.session_scope() AS session_scope))) CHECK (((session_id)::uuid = ( SELECT app.session_scope() AS session_scope)))
 session_key [rls true, force true]
@@ -454,6 +455,7 @@ column public.session UPDATE: status, resolved_at, archived_at, archived_by_user
 column public.session UPDATE: updated_at (ai_access)
 column public.session UPDATE: updated_at (worker_access)
 column public.session_closure INSERT: session_id, kind, reason, summary, closed_by_user_id, check_in_at, closed_at (worker_access)
+column public.session_closure SELECT: session_id (mwf_definer)
 column public.user INSERT: email, first_name, last_name (mwf_definer)
 column public.user SELECT: id, kind, email, deleted_at, name (ops_access)
 column public.user SELECT: id, kind, email, first_name, deleted_at, name (mwf_definer)
@@ -494,6 +496,7 @@ routine app.checked_in(uuid): EXECUTE (mwf_definer)
 routine app.choice_set(uuid,choice_decision,ciphertext,integer): EXECUTE (mwf_definer)
 routine app.choices_share(uuid): EXECUTE (mwf_definer)
 routine app.claim_push_token(push_token,push_provider,device_platform,auth_session_ref): EXECUTE (mwf_definer)
+routine app.closed_individual_commitment_ids(uuid): EXECUTE (mwf_definer)
 routine app.co_participant_presence(uuid,uuid): EXECUTE (mwf_definer)
 routine app.create_user(identity_provider,text,text,text,text): EXECUTE (auth_access)
 routine app.create_user(identity_provider,text,text,text,text): EXECUTE (mwf_definer)
@@ -711,6 +714,7 @@ routine owner app.checked_in(uuid): mwf_definer
 routine owner app.choice_set(uuid,choice_decision,ciphertext,integer): mwf_definer
 routine owner app.choices_share(uuid): mwf_definer
 routine owner app.claim_push_token(push_token,push_provider,device_platform,auth_session_ref): mwf_definer
+routine owner app.closed_individual_commitment_ids(uuid): mwf_definer
 routine owner app.co_participant_presence(uuid,uuid): mwf_definer
 routine owner app.create_user(identity_provider,text,text,text,text): mwf_definer
 routine owner app.current_user_id(): mwf_migrator
@@ -870,6 +874,7 @@ routine app.checked_in(uuid): EXECUTE (app_access)
 routine app.choice_set(uuid,choice_decision,ciphertext,integer): EXECUTE (app_access)
 routine app.choices_share(uuid): EXECUTE (app_access)
 routine app.claim_push_token(push_token,push_provider,device_platform,auth_session_ref): EXECUTE (app_access)
+routine app.closed_individual_commitment_ids(uuid): EXECUTE (app_access)
 routine app.co_participant_presence(uuid,uuid): EXECUTE (app_access)
 routine app.current_user_id(): EXECUTE (app_access)
 routine app.deliver_message(uuid,uuid,message_kind,text,uuid,timestamp with time zone): EXECUTE (app_access)

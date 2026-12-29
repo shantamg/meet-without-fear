@@ -2694,6 +2694,8 @@ COMMENT ON COLUMN session_closure.closed_by_user_id IS 'A participant of the row
 COMMENT ON COLUMN session_closure.summary IS 'encrypted (session): how the repair stage ended, from the participant (max 2000) or a code template.';
 -- mwf_app: read only; the closure is the job's.
 GRANT SELECT ON session_closure TO app_access;
+-- mwf_definer: app.closed_individual_commitment_ids reads whether the session is closed.
+GRANT SELECT (session_id) ON session_closure TO mwf_definer;
 -- mwf_worker: stage4-store insertClosureTx (the closure): how the repair stage ended (the three id arrays are
 -- v_session_closure_items)
 GRANT INSERT (session_id, kind, reason, summary, closed_by_user_id, check_in_at, closed_at)
@@ -5474,6 +5476,32 @@ COMMENT ON FUNCTION app.partner_choice_facts(uuid) IS 'Content-free facts of co-
 REVOKE EXECUTE ON FUNCTION app.partner_choice_facts(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.partner_choice_facts(uuid) TO app_access;
 
+-- After Stage 4 closes, both partners committed individual commitments are part of the closed outcome (and the
+-- re-entry summary), whatever stance the viewer shared: decision 10 hides a partner stance on a proposal until the
+-- viewer shares their own on it, and nobody is asked for a stance on the partner commitment. Same rule as
+-- v_session_closure_items (an INDIVIDUAL_COMMITMENT, not removed, whose creator current choice is WILLING), read as
+-- the definer. Ids only, and only once the session is closed and only to a member.
+CREATE FUNCTION app.closed_individual_commitment_ids(session uuid) RETURNS uuid[]
+  LANGUAGE sql STABLE SECURITY DEFINER
+  SET search_path = pg_catalog, public, pg_temp
+  AS $$
+    SELECT coalesce(array_agg(pr.id ORDER BY pr.id)::uuid[], '{}')
+      FROM public.proposal pr
+     WHERE pr.session_id = closed_individual_commitment_ids.session
+       AND pr.kind = 'INDIVIDUAL_COMMITMENT'
+       AND pr.status <> 'REMOVED'
+       AND app.is_member(closed_individual_commitment_ids.session)
+       AND EXISTS (SELECT 1 FROM public.session_closure sc
+                    WHERE sc.session_id = closed_individual_commitment_ids.session)
+       AND EXISTS (SELECT 1 FROM public.proposal_choice c
+                    WHERE c.proposal_id = pr.id AND c.user_id = pr.created_by_user_id
+                      AND c.decision = 'WILLING' AND c.replaced_at IS NULL)
+  $$;
+COMMENT ON FUNCTION app.closed_individual_commitment_ids(uuid) IS 'After the session is closed: the ids of its individual commitments (not removed, creator currently WILLING), the rule of v_session_closure_items, for a member. The closed outcome and the re-entry summary show both partners commitments even where decision 10 hides the partner stance on one. Empty before the close. Ids only. Definer, owned by mwf_definer.';
+-- mwf_app (app_access): stage4-store loadClosureItems.
+REVOKE EXECUTE ON FUNCTION app.closed_individual_commitment_ids(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app.closed_individual_commitment_ids(uuid) TO app_access;
+
 -- Share a proposal of either kind with the co-participants (H3, work-3q76; was: individual commitments only, a
 -- SHARED_PROPOSAL being every member's from birth; owner decision 2026-11-25, work-k5fk.32 S1). The one writer of
 -- proposal.shared_at: its creator, a present participant, stamps it once (now). Set once and never cleared — once the
@@ -5716,6 +5744,7 @@ ALTER FUNCTION app.choice_set(uuid, public.choice_decision, public.ciphertext, i
 ALTER FUNCTION app.choices_share(uuid) OWNER TO mwf_definer;
 ALTER FUNCTION app.has_shared_choice_on(uuid, uuid) OWNER TO mwf_definer;
 ALTER FUNCTION app.partner_choice_facts(uuid) OWNER TO mwf_definer;
+ALTER FUNCTION app.closed_individual_commitment_ids(uuid) OWNER TO mwf_definer;
 ALTER FUNCTION app.proposal_share(uuid) OWNER TO mwf_definer;
 ALTER FUNCTION app.share_offers_expire(uuid, uuid[]) OWNER TO mwf_definer;
 ALTER FUNCTION app.share_offers_mark_notified(uuid[], boolean) OWNER TO mwf_definer;
@@ -7676,6 +7705,7 @@ ALTER TABLE session_closure ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY app_select ON session_closure FOR SELECT TO app_access USING (app.is_member(session_id));
 COMMENT ON POLICY app_select ON session_closure IS 'The closure of a session the caller is in (design note §6; work-k5fk.10.7).';
 CREATE POLICY worker_session ON session_closure TO worker_access USING (session_id = (SELECT app.session_scope())) WITH CHECK (session_id = (SELECT app.session_scope()));
+CREATE POLICY definer_all ON session_closure TO mwf_definer USING (true) WITH CHECK (true);
 
 -- session_key: no grant, so no policy: no runtime role reads or writes a row
 ALTER TABLE session_key ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;

@@ -519,12 +519,19 @@ export async function loadClosure(sessionId: string): Promise<ClosureRow | null>
   })) as ClosureRow | null;
 }
 
-/** `v_session_closure_items`: agreements, individual commitments, open (shared) needs. */
+/**
+ * `v_session_closure_items`: agreements, individual commitments, open (shared) needs. Once the session is closed, the
+ * individual commitments are both partners' committed ones (app.closed_individual_commitment_ids): the view reads the
+ * creator's stance under the caller's RLS, which decision 10 hides on a proposal the caller shared no stance on.
+ */
 export async function loadClosureItems(sessionId: string): Promise<ClosureItems> {
   const [row] = await prisma.$queryRaw<ClosureItems[]>`
-    SELECT agreement_ids AS "agreementIds", individual_commitment_ids AS "individualCommitmentIds",
-           open_need_ids AS "openNeedIds"
-    FROM v_session_closure_items WHERE session_id = ${sessionId}::uuid`;
+    SELECT v.agreement_ids AS "agreementIds",
+           CASE WHEN EXISTS (SELECT 1 FROM session_closure sc WHERE sc.session_id = v.session_id)
+                THEN app.closed_individual_commitment_ids(v.session_id)
+                ELSE v.individual_commitment_ids END AS "individualCommitmentIds",
+           v.open_need_ids AS "openNeedIds"
+    FROM v_session_closure_items v WHERE v.session_id = ${sessionId}::uuid`;
   return row ?? { agreementIds: [], individualCommitmentIds: [], openNeedIds: [] };
 }
 
