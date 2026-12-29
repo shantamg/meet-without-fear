@@ -9,7 +9,7 @@ services:
     <<: *common
     # mwf-db:<hash>, built on the host by build-db-image.sh (Dockerfile.db: the pinned pgvector base
     # + pgaudit + the TLS entrypoint; work-k5fk.10.6).
-    image: ${DB_IMAGE:?Run build-db-image.sh: it writes DB_IMAGE into release.env}
+    image: "${DB_IMAGE:?Run build-db-image.sh: it writes DB_IMAGE into release.env}"
     env_file: [{path: /etc/mwf/database.env, format: raw}]
     volumes:
       - postgres:/var/lib/postgresql
