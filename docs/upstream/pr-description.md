@@ -193,7 +193,7 @@ Detail: [alpha guide, section 8](https://github.com/phyrworks/meet-without-fear/
 | 3 | Native crash reports bypass the JavaScript scrubber and may carry URLs in network breadcrumbs. Keep those breadcrumbs? | no: turn native network breadcrumbs off |
 | 4 | `refinement/finalize` shares whatever text the client sends. Restrict the route to text the server has already seen? | yes, before beta |
 | 5 | When two accepts arrive at once, the losing request gets 400. Change the status? | yes: answer 409 — **decided and implemented** |
-| 6 | Quote the topic frame to the AI as the inviter's text? | yes |
+| 6 | Quote the topic frame to the AI as the inviter's text? | yes — **decided and implemented** |
 | 7 | A push token stays valid for 90 days after registration. Keep 90 days? | yes |
 | 8 | Add a Clerk `session.ended` webhook? | yes, before beta |
 | 9 | Remove the `/realtime` voice WebSocket? No client uses the endpoint. | yes — **decided and implemented** |

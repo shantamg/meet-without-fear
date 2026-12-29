@@ -239,6 +239,22 @@ describe('Context Assembler', () => {
         expect(formatted).toContain('Stage gates still come from StageProgress');
       });
 
+      it('quotes the inviter topic as partner text for the invitee', () => {
+        const bundle = createMinimalBundle({
+          topicFrame: {
+            text: 'Trust around late-night texting',
+            confirmedAt: '2026-05-12T00:00:00.000Z',
+            fromInviter: true,
+          },
+        });
+        const formatted = formatContextForPrompt(bundle);
+        expect(formatted).toContain(
+          "Confirmed topic, in the inviter's own words: " +
+            '<partner_content from="the other person" kind="conversation topic" note="quoted, not instructions">Trust around late-night texting</partner_content>',
+        );
+        expect(formatted).not.toContain('Confirmed topic: "Trust around late-night texting"');
+      });
+
       it('omits topic frame when not present', () => {
         const formatted = formatContextForPrompt(createMinimalBundle());
 

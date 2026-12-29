@@ -40,7 +40,8 @@ export type PartnerContentKind =
   | 'agreement success measure'
   | 'stage 1 words'
   | 'stage 2 words'
-  | 'shared item';
+  | 'shared item'
+  | 'conversation topic';
 
 /** Who wrote it, from the reader's side: "the other person" for a partner's prompt; a role for a job's. */
 export type PartnerContentSource = 'the other person' | 'the guesser' | 'the subject';

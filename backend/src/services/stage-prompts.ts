@@ -413,7 +413,13 @@ function buildBaseDynamicGuidance(context: PromptContext): string {
   const parts: string[] = [];
 
   if (context.topicFrame) {
-    parts.push(`CONVERSATION TOPIC: "${context.topicFrame}"`);
+    if (context.contextBundle?.topicFrame?.fromInviter) {
+      parts.push(
+        `CONVERSATION TOPIC (the inviter's own words): ${quotePartnerContent(context.topicFrame, 'conversation topic', { inline: true })}`,
+      );
+    } else {
+      parts.push(`CONVERSATION TOPIC: "${context.topicFrame}"`);
+    }
   }
 
   const lastUserMessage = getLastUserMessage(context);
@@ -1351,7 +1357,7 @@ export function buildInitialMessagePrompt(
   // Invitee joining session - continue from the already-visible topic card.
   if (context.isInvitee) {
     const topicContext = context.topicFrame
-      ? `\nTOPIC ALREADY SHOWN ABOVE THIS MESSAGE:\n"${context.topicFrame}"\n`
+      ? `\nTOPIC ALREADY SHOWN ABOVE THIS MESSAGE (in the inviter's own words):\n${quotePartnerContent(context.topicFrame, 'conversation topic')}\n`
       : '';
 
     return `You are Meet Without Fear, a Process Guardian. ${context.userName} has accepted an invitation from ${partnerName} to have a meaningful conversation.
