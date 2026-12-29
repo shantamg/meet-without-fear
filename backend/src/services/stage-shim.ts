@@ -485,6 +485,11 @@ export function progressDTO(
   };
 }
 
+/** A partner's progress with its stage start and finish times withheld when the partner hides their activity. */
+export function partnerProgressFor(progress: ProgressDTOShape, showsActivity: boolean): ProgressDTOShape {
+  return showsActivity ? progress : { ...progress, startedAt: null, completedAt: null };
+}
+
 /** The milestones each stage requires (the stage is complete once all are reached). */
 const STAGE_REQUIRED_MILESTONES: Record<number, readonly MilestoneKey[]> = {
   0: ['compact_signed'],

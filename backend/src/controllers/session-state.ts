@@ -38,7 +38,13 @@ import {
   resolveParticipant,
   type ResolvedParticipant,
 } from '../services/participant-resolver';
-import { latestStageRow, loadStageStates, progressDTO, witnessStartedAt } from '../services/stage-shim';
+import {
+  latestStageRow,
+  loadStageStates,
+  partnerProgressFor,
+  progressDTO,
+  witnessStartedAt,
+} from '../services/stage-shim';
 import { lastSeenMessageIdOf, listConversationMessages, toMessageDTO } from '../services/message-store';
 import { displayStatus, isSessionPaused } from '../services/session-status';
 import { loadSessionPartner, pendingInviteeNames } from '../services/contacts';
@@ -375,7 +381,7 @@ export async function getSessionState(req: Request, res: Response): Promise<void
       progress: {
         sessionId,
         myProgress,
-        partnerProgress,
+        partnerProgress: partnerProgressFor(partnerProgress, partnerShowsActivity),
         canAdvance: myProgress.status === 'COMPLETED' || myProgress.stage === 0,
         witnessStartedAt: witnessStartedAt(myState),
       },

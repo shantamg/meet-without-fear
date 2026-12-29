@@ -20,8 +20,8 @@ import {
 import { successResponse, errorResponse } from '../utils/response';
 import { getPgSqlState } from '../middleware/errors';
 import { generateSessionStatusSummary, departedParticipantUsers, FORMER_PARTICIPANT_NAME } from '../utils/session';
-import { getPartnerParticipant, loadSessionParties } from '../services/participant-resolver';
-import { loadStageStates, progressDTO } from '../services/stage-shim';
+import { getCoParticipantPresence, getPartnerParticipant, loadSessionParties } from '../services/participant-resolver';
+import { loadStageStates, partnerProgressFor, progressDTO } from '../services/stage-shim';
 import { displayStatus, parseStatusFilter, pausedSessionIds } from '../services/session-status';
 import { createInvitationUrl } from '../utils/urls';
 import { reachInvitationSentOnAccept } from '../services/milestone-writer';
@@ -183,6 +183,15 @@ export async function listSessions(req: Request, res: Response): Promise<void> {
         c ? [{ sessionId, userId: c.userId, joinedAt: c.joinedAt }] : [],
       ),
     ]);
+    const partnerActivityHidden = new Set(
+      (
+        await Promise.all(
+          [...partners.entries()].map(async ([sessionId, c]) =>
+            c && !(await getCoParticipantPresence({ sessionId, userId: c.userId })).showsActivity ? sessionId : null,
+          ),
+        )
+      ).filter((id): id is string => id !== null),
+    );
     const sessionIds = items.map(p => p.sessionId);
     const paused = await pausedSessionIds(sessionIds);
     const unread = sessionIds.length
@@ -303,7 +312,7 @@ export async function listSessions(req: Request, res: Response): Promise<void> {
             }
           : { id: '', name: partnerDisplayName, nickname: inviteeNames.get(session.id) || null },
         myProgress: dto(myProgress),
-        partnerProgress: dto(partnerProgress),
+        partnerProgress: dto(partnerProgressFor(partnerProgress, !partnerActivityHidden.has(me.sessionId))),
         statusSummary,
         selfActionNeeded,
         partnerActionNeeded,
