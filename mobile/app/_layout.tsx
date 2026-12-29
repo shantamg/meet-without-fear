@@ -24,6 +24,11 @@ Sentry.init({
   dsn: process.env.EXPO_PUBLIC_SENTRY_DSN ?? '',
   tracesSampleRate: 0.2,
   sendDefaultPii: false,
+  // Native crash reports bypass the JavaScript hooks, so the native SDK records no network breadcrumbs.
+  // iOS: native HTTP request breadcrumbs. Android: native connectivity-change breadcrumbs; @sentry/react-native
+  // 8.28.1 exposes no Android switch for native HTTP request breadcrumbs.
+  enableNetworkBreadcrumbs: false,
+  enableNetworkEventBreadcrumbs: false,
   enabled: !__DEV__,
   // No console breadcrumbs (AR2-2): every console line would otherwise ride along on the next error event. This
   // instance replaces the SDK's default one (`breadcrumbsIntegration()` with `console: true`, @sentry/react-native

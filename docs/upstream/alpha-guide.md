@@ -520,7 +520,10 @@ both `main` and this branch), not by sending a test event:
 
 A forced error against a test DSN would confirm it; we have not done that, on `main` or here. The app's hooks also
 scrub the native SDK's network breadcrumbs, which are merged into an event before `beforeSend`; a native crash report
-is a separate path, see [section 10](#10-decisions-needed). Finding ids: M23, AR-1, AR-2, AR-3, AR-9,
+is a separate path. iOS native HTTP request breadcrumbs and Android native connectivity breadcrumbs are off. The
+installed SDK has no switch for Android native HTTP request breadcrumbs. The JavaScript `beforeBreadcrumb` hook does not
+run for a report the native SDK sends itself, so filtering there would not close that gap; JavaScript request
+breadcrumbs remain and are scrubbed. See [section 10](#10-decisions-needed). Finding ids: M23, AR-1, AR-2, AR-3, AR-9,
 AR-10.
 
 </details>
@@ -1017,7 +1020,7 @@ npm run test:db -- needs-share.target -t "holds none of Bob"
 |---|---|---|---|
 | 1 | The online dot (Ably presence) ignores "Show activity status: off". Should it? | (a) leave it; (b) grant only `subscribe` on the presence channel when the setting is off, and skip `presence.enter` in the app | (b): the server is the enforcing layer; a token minted before the change keeps the old grant until refreshed |
 | 2 | The server returns the partner's stage start and finish times when their activity is hidden | (a) leave; (b) null them when hidden | (b) |
-| 3 | A native crash report is sent by the native SDK, outside our JavaScript hooks, and may carry URLs (invitation links, text-to-speech queries) in its network breadcrumbs | (a) accept; (b) turn native network breadcrumbs off; (c) a native-side scrubber | (b) |
+| 3 | A native crash report is sent by the native SDK, outside our JavaScript hooks, and may carry URLs (invitation links, text-to-speech queries) in its network breadcrumbs | (a) accept; (b) turn native network breadcrumbs off; (c) a native-side scrubber | **Decided (b), implemented on iOS** (`enableNetworkBreadcrumbs: false`). **Android gap:** `@sentry/react-native` 8.28.1 only lets the app turn off connectivity-change breadcrumbs (`enableNetworkEventBreadcrumbs: false`, also set); there is no Android switch for native HTTP request breadcrumbs |
 | 4 | `refinement/finalize` shares the text the client sends. Accept only text the server has seen? | (a) leave (the sharer's own words); (b) require a server-issued fingerprint of the text shown | (b) before beta |
 | 5 | Two invitation accepts at the same moment: one gets 400 "not ready" | (a) leave; (b) answer 409 | **Decided (b), implemented:** the losing concurrent accept gets 409 `CONFLICT`, both for the same invitation and for another invitation to a session already joined. An invitation not yet ready still gets 400 |
 | 6 | Quote the topic frame to the AI as the inviter's text? | (a) leave it unlabeled; (b) quote it as partner text for the invitee's AI | **Decided (b), implemented:** the invitee's AI gets the topic frame as quoted partner text, attributed to the inviter |
