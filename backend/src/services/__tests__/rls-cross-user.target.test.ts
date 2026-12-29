@@ -1043,6 +1043,12 @@ describeTarget('row-level security: one cross-user test per table (work-k5fk.10.
         proposal,
         bob,
       ]);
+      // Decision 10: still hidden while Ada has not shared her own stance on that proposal.
+      expect(await count('mwf_app', ada, 'proposal_choice', 'user_id = $1', [bob])).toBe(0);
+      await run.sql(`UPDATE proposal_choice SET shared_at = now() WHERE proposal_id = $1 AND user_id = $2`, [
+        proposal,
+        ada,
+      ]);
       expect(await count('mwf_app', ada, 'proposal_choice', 'user_id = $1', [bob])).toBe(1);
       expect(await count('mwf_app', carol, 'proposal_choice')).toBe(0);
       // The app writes no choice row directly (app.choice_set / app.choices_share are the writers), and choice_set
