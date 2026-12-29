@@ -499,10 +499,10 @@ Respond with ONLY the message text, no additional formatting or explanation.`;
  */
 export async function refinementChatMessageHandler(req: Request, res: Response): Promise<void> {
   try {
-    const { offerId, messages, proposedContent } = req.body as {
+    // The current proposal is the offer's stored suggestion; a proposedContent sent by an older client is ignored.
+    const { offerId, messages } = req.body as {
       offerId: string;
       messages: Array<{ role: 'user' | 'assistant'; content: string }>;
-      proposedContent?: string;
     };
     if (!offerId || !messages || !Array.isArray(messages)) {
       errorResponse(res, 'VALIDATION_ERROR', 'offerId and messages are required', 400);
@@ -532,10 +532,7 @@ ${userName}'s partner tried to understand their perspective but missed something
 ${shareOffer.result.suggestedShareFocus ? `What the suggestion focuses on: ${shareOffer.result.suggestedShareFocus}` : ''}
 ${shareOffer.suggestedReason || shareOffer.result.suggestedShareReason ? `Why sharing it would help: ${shareOffer.suggestedReason || shareOffer.result.suggestedShareReason}` : ''}
 
-AI's initial suggestion for what to share:
-"${shareOffer.suggestedContent || ''}"
-
-${proposedContent ? `Current proposed content:\n"${proposedContent}"` : ''}
+${shareOffer.suggestedContent ? `Current proposed content:\n"${shareOffer.suggestedContent}"` : ''}
 
 YOUR APPROACH:
 1. UNDERSTAND FIRST: If ${userName}'s message is vague, emotional, or exploratory, ask a focused question to understand what feels off about the current suggestion. Do NOT propose new content yet.

@@ -92,15 +92,11 @@ export function useRefinementChat(sessionId: string, offerId: string, initialSug
       // Add the new user message
       apiMessages.push({ role: 'user', content });
 
-      // Derive latest proposed content from message history
-      const latestProposed = [...messages].reverse().find(m => m.proposedContent)?.proposedContent ?? null;
-
       return post<RefinementChatResponse>(
         `/sessions/${sessionId}/reconciler/refinement/message`,
         {
           offerId,
           messages: apiMessages,
-          proposedContent: latestProposed,
         }
       );
     },
