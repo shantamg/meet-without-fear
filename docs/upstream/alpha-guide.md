@@ -285,9 +285,10 @@ described above, which is where the change matters.
   The respond endpoints accept an optional `shownSuggestionSha256`; if the suggestion changed since it was shown
   (another device reworded it), accept answers 409 and shares nothing
   ([`sharing.ts`](../../backend/src/services/reconciler/sharing.ts#L729-L734)). The app itself shares through
-  `POST /reconciler/refinement/finalize` with the exact text on the tapped card
-  ([`useRefinementChat.ts`](../../mobile/src/hooks/useRefinementChat.ts#L136-L142)). That route takes `offerId` (a
-  UUID) and `content` (trimmed, 1 to 2,000 characters) and answers 400, sharing nothing, otherwise
+  `POST /reconciler/refinement/finalize` with only the offer id
+  ([`useRefinementChat.ts`](../../mobile/src/hooks/useRefinementChat.ts#L136-L142)). The refinement chat stores each
+  version it proposes as the offer's suggestion; finalize takes `offerId` (a UUID) alone and shares that stored
+  suggestion, latest version first. Anything else is 400, sharing nothing
   ([`reconciler.ts`](../../shared/src/dto/reconciler.ts#L202-L213)).
 - **Consent before the partner joined** answers 400; the draft is kept and reviewed after the join
   ([`stage2.ts`](../../backend/src/controllers/stage2.ts#L583)).
@@ -670,7 +671,7 @@ A removed route now answers 404.
 | `POST /reconciler/run`, `GET /reconciler/status` | both directions' analysis | flags only |
 | `GET /empathy/status` | `analyzing`, `myReconcilerResult` | `analyzing` always `false`; `myReconcilerResult` always `null` |
 | `POST /consent/revoke` | `{ revoked, revokedAt }` | adds `alreadyDelivered` |
-| `POST /reconciler/refinement/finalize` | `offerId`, `content` required | `offerId` a UUID, `content` trimmed and 1 to 2,000 characters; 400 otherwise |
+| `POST /reconciler/refinement/finalize` | `offerId` only | `offerId` a UUID; any other field (such as `content`) is 400 |
 | Share suggestion respond endpoints | — | optional `shownSuggestionSha256` (64 lowercase hex); 409 when the suggestion changed |
 | Stage 4 selections | `{ decision, note? }` | `expectedVersion` required ([`strategy.ts`](../../shared/src/dto/strategy.ts#L706-L725)) |
 | `GET /sessions/:id/stage4` | everyone's proposals and selections | cards add `isShared`, `canShare`, `canRemove`, `origin`, `version`; coverage rows split into `hasProposal`, `onlyMyDrafts`, `iAmWilling`, `partnerWilling` ([`strategy.ts`](../../shared/src/dto/strategy.ts#L200-L243)) |
@@ -1022,7 +1023,7 @@ npm run test:db -- needs-share.target -t "holds none of Bob"
 | 1 | The online dot (Ably presence) ignores "Show activity status: off". Should it? | (a) leave it; (b) grant only `subscribe` on the presence channel when the setting is off, and skip `presence.enter` in the app | (b): the server is the enforcing layer; a token minted before the change keeps the old grant until refreshed |
 | 2 | The server returns the partner's stage start and finish times when their activity is hidden | (a) leave; (b) null them when hidden | **Decided (b), implemented:** session state, session progress and the session list return null for the partner's stage start and finish times when the partner hides activity |
 | 3 | A native crash report is sent by the native SDK, outside our JavaScript hooks, and may carry URLs (invitation links, text-to-speech queries) in its network breadcrumbs | (a) accept; (b) turn native network breadcrumbs off; (c) a native-side scrubber | **Decided (b), implemented on iOS** (`enableNetworkBreadcrumbs: false`). **Android gap:** `@sentry/react-native` 8.28.1 only lets the app turn off connectivity-change breadcrumbs (`enableNetworkEventBreadcrumbs: false`, also set); there is no Android switch for native HTTP request breadcrumbs |
-| 4 | `refinement/finalize` shares the text the client sends. Accept only text the server has seen? | (a) leave (the sharer's own words); (b) require a server-issued fingerprint of the text shown | (b) before beta |
+| 4 | `refinement/finalize` shares the text the client sends. Accept only text the server has seen? | (a) leave (the sharer's own words); (b) require a server-issued fingerprint of the text shown | **Decided, implemented:** finalize accepts only `offerId` and shares the offer's stored suggestion; a request carrying text gets 400. The refinement chat stores each version it proposes as the offer's suggestion |
 | 5 | Two invitation accepts at the same moment: one gets 400 "not ready" | (a) leave; (b) answer 409 | **Decided (b), implemented:** the losing concurrent accept gets 409 `CONFLICT`, both for the same invitation and for another invitation to a session already joined. An invitation not yet ready still gets 400 |
 | 6 | Quote the topic frame to the AI as the inviter's text? | (a) leave it unlabeled; (b) quote it as partner text for the invitee's AI | **Decided (b), implemented:** the invitee's AI gets the topic frame as quoted partner text, attributed to the inviter |
 | 7 | Push tokens are used for 90 days after the last registration | 30, 90 or 180 days | 90 |

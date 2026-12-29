@@ -102,7 +102,7 @@ router.get('/sessions/:id/reconciler/summary', requireSessionAccess, getReconcil
  * Refinement chat message (stateless, Haiku-powered)
  * POST /sessions/:id/reconciler/refinement/message
  *
- * Client sends full conversation history each time. No DB writes.
+ * Client sends full conversation history each time. Proposed versions are stored as the offer's suggestion.
  * Returns AI coaching response and optional proposed content.
  */
 router.post(

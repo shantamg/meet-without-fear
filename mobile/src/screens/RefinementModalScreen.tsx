@@ -81,7 +81,7 @@ export function RefinementModalScreen({
     }
     Alert.alert(
       'Leave refinement?',
-      'This chat and any draft refinements will be lost.',
+      'This chat will close. Your latest draft refinement remains your saved suggestion.',
       [
         { text: 'Stay', style: 'cancel' },
         { text: 'Leave', style: 'destructive', onPress: onClose },
@@ -101,6 +101,8 @@ export function RefinementModalScreen({
       proposalTitle="Draft"
       proposalSubtitle={`This is what will be shared with ${partnerName}`}
       finalActionLabel="Share This Version"
+      // Decision 4: the server shares its latest stored version, so only the latest card offers to share.
+      finalActionLatestOnly
       onSendMessage={sendMessage}
       onFinalize={handleShareVersion}
       onClose={handleClose}
