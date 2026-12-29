@@ -364,6 +364,14 @@ describe('Stage Prompts Service', () => {
       expect(prompt).not.toContain('"witness stage"');
     });
 
+    it('says the partner has joined when they accepted before the Stage 1 opening', () => {
+      const context = createContext({ partnerStatus: 'in_progress' });
+      const prompt = fullPrompt(buildStagePrompt(1, context, { isStageTransition: true, previousStage: 0 }));
+
+      expect(prompt).toContain('Partner has already accepted and joined');
+      expect(prompt).not.toContain("we don't actually know whether they shared it yet");
+    });
+
     it('transition injection goes in dynamic block, not static', () => {
       const context = createContext();
       const options: BuildStagePromptOptions = {

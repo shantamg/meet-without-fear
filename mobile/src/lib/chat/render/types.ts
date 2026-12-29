@@ -29,6 +29,8 @@ export interface ChatIndicatorItem {
     isFromMe?: boolean;
     /** Partner's display name (for "Context from {name}" text) */
     partnerName?: string;
+    /** Whether the invitation has been accepted (so it was certainly sent) */
+    isAccepted?: boolean;
     /** Stage name for stage-chapter indicators */
     stageName?: string;
     /** Stage accent color for stage-chapter bar background */

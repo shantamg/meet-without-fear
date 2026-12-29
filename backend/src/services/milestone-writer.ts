@@ -77,9 +77,8 @@ export async function reachMilestone(
  * invitation there). app.reach_milestone, like every system milestone (the acceptor is
  * now a current participant); idempotent
  * (a confirmed inviter already has it, and the first instant stands). A later
- * confirm then takes its short-circuit (message confirmed + invitation_sent)
- * and is a no-op — without the stage-transition AI message, which this path
- * does not write.
+ * confirm finds it already reached and only writes the AI's follow-up, which
+ * this path cannot (it runs as the invitee; invitation-follow-up.ts).
  *
  * Runs after the accept transaction committed (a different connection). A
  * failure is logged, not thrown: the partner has joined either way, and the

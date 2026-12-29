@@ -45,6 +45,8 @@ export interface IndicatorItem {
     isFromMe?: boolean;
     /** Partner's display name (for "Context from {name}" text) */
     partnerName?: string;
+    /** Whether the invitation has been accepted (so it was certainly sent) */
+    isAccepted?: boolean;
   };
 }
 
@@ -131,30 +133,33 @@ export function deriveIndicators(data: SessionIndicatorData): IndicatorItem[] {
   const { isInviter, invitation, milestones } = data;
 
   // ---------------------------------------------------------------------------
-  // Invitation Sent Indicator (for inviters)
+  // Invitation Indicator (for inviters)
   // ---------------------------------------------------------------------------
-  // Shows when the inviter has confirmed the invitation message.
-  // Uses the messageConfirmedAt timestamp from the invitation cache.
+  // Shown from messageConfirmedAt, when the invitation became shareable. The
+  // share sheet never says whether it was sent, so it reads "ready" until the
+  // partner accepts, which proves it was.
   if (isInviter && invitation?.messageConfirmedAt) {
     items.push({
       type: 'indicator',
       indicatorType: 'invitation-sent',
       id: 'invitation-sent',
       timestamp: invitation.messageConfirmedAt,
+      metadata: { isAccepted: !!invitation.acceptedAt },
     });
   }
 
   // ---------------------------------------------------------------------------
-  // Invitation Accepted Indicator (for invitees)
+  // Invitation Accepted Indicator (for both)
   // ---------------------------------------------------------------------------
   // Shows when the invitee has accepted the invitation.
   // Uses the acceptedAt timestamp from the invitation cache.
-  if (!isInviter && invitation?.acceptedAt) {
+  if (invitation?.acceptedAt) {
     items.push({
       type: 'indicator',
       indicatorType: 'invitation-accepted',
       id: 'invitation-accepted',
       timestamp: invitation.acceptedAt,
+      metadata: { isFromMe: !isInviter, partnerName: data.partnerName },
     });
   }
 

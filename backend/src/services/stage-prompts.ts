@@ -1271,6 +1271,17 @@ function buildTransitionInjection(toStage: number, fromStage: number | undefined
   // is ready and reassure them that ${partnerName} can join whenever, and we
   // can use the time meanwhile to start exploring.
   if (toStage === 1 && (fromStage === 0 || fromStage === undefined)) {
+    if (context.partnerStatus && context.partnerStatus !== 'not_joined') {
+      return `TRANSITION: ${userName} sent the invitation and ${partnerName} has already accepted and joined. They work separately with you at first.
+
+CRITICAL RULES for this opening:
+- Do NOT congratulate, thank or praise ${userName} for sending it.
+- Do NOT describe anything ${partnerName} has said or done beyond joining. You don't know.
+- One short opening line that simply says ${partnerName} has joined, and that this conversation is private to ${userName}.
+- Then ask one open, curious question to begin witnessing what's happening from ${userName}'s side.
+
+Keep the whole opening to about 2 sentences plus the question. Warm, grounded, no ceremony.\n\n`;
+    }
     return `TRANSITION: ${userName} just finalized the invitation message for ${partnerName} — but we don't actually know whether they shared it yet. They can share it whenever they're ready, and ${partnerName} can join when they're ready.
 
 CRITICAL RULES for this opening:

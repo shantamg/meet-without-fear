@@ -47,6 +47,8 @@ export interface FullAIContext extends WitnessContext {
   stage: number;
   sessionDurationMinutes?: number;
   isFirstTurnInSession?: boolean;
+  /** Whether the partner has joined yet (transition messages) */
+  partnerStatus?: 'not_joined' | 'in_progress' | 'completed';
   /** Whether we're in the invitation crafting phase (stage 0, before partner joins) */
   isInvitationPhase?: boolean;
   /** Whether this is the first turn after advancing to a new stage (stage transition intro) */
@@ -124,6 +126,7 @@ export async function getOrchestratedResponse(
     turnId: context.turnId,
     userName: context.userName,
     partnerName: context.partnerName,
+    partnerStatus: context.partnerStatus,
     stage: context.stage,
     userMessage,
     conversationHistory: messages.slice(0, -1), // Exclude current message
