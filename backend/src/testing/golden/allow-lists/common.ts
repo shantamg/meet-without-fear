@@ -218,7 +218,23 @@ export function fixtureProposalsShared(proposals: number[]): AllowRule {
   };
 }
 
+/**
+ * Decision 1: session state tells the reader whether the partner shows their activity status, so the app can show
+ * "Activity hidden" distinctly from offline. Every recorded partner shows it (true); the hidden case is asserted by
+ * partner-progress-privacy.target.test.ts.
+ */
+export const PARTNER_SHOWS_ACTIVITY_RULE: AllowRule = {
+  kind: 'addedKeys',
+  at: 'steps.*.body.data.session',
+  keys: ['partnerShowsActivity'],
+  equals: true,
+  why:
+    'decision 1: GET /sessions/:id/state returns session.partnerShowsActivity, distinct from offline. True for every ' +
+    'recorded partner; asserted also by partner-progress-privacy.target.test.ts.',
+};
+
 export const READ_DTO_RULES: AllowRule[] = [
+  PARTNER_SHOWS_ACTIVITY_RULE,
   ...MILESTONE_DTO_RULES,
   NEEDS_SHARED_AT_RULE,
   PENDING_INVITATIONS_RULE,

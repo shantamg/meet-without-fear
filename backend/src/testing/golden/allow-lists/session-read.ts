@@ -15,6 +15,7 @@ import { RELATIONSHIP_ID_CONCEPT_RULE, relationshipIdDropped } from './relations
 import { messageSeqAdded } from './message-key';
 import {
   MILESTONE_DTO_RULES,
+  PARTNER_SHOWS_ACTIVITY_RULE,
   milestoneMapMask,
   TARGET_TOPIC_FRAME_INITIAL_RULES,
   TARGET_TOPIC_FRAME_RULES,
@@ -25,6 +26,7 @@ export const SESSION_READ_ALLOW: AllowList = {
   scenario: 'session-read',
   rules: [
     relationshipIdDropped('session-read'),
+    PARTNER_SHOWS_ACTIVITY_RULE,
     messageSeqAdded('session-read'),
     RELATIONSHIP_ID_CONCEPT_RULE,
     ...TARGET_TOPIC_FRAME_RULES,
