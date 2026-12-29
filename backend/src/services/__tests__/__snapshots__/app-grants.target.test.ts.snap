@@ -225,7 +225,7 @@ proposal definer_all FOR ALL TO mwf_definer USING (true) CHECK (true)
 proposal diag_read FOR SELECT TO diag_access USING (true) CHECK (-)
 proposal worker_session FOR ALL TO worker_access USING (((session_id)::uuid = ( SELECT app.session_scope() AS session_scope))) CHECK (((session_id)::uuid = ( SELECT app.session_scope() AS session_scope)))
 proposal_choice [rls true, force true]
-proposal_choice app_select FOR SELECT TO app_access USING ((((user_id)::uuid = ( SELECT app.current_user_id() AS current_user_id)) OR ((shared_at IS NOT NULL) AND app.is_member((session_id)::uuid) AND app.has_shared_choices((session_id)::uuid) AND (EXISTS ( SELECT 1
+proposal_choice app_select FOR SELECT TO app_access USING ((((user_id)::uuid = ( SELECT app.current_user_id() AS current_user_id)) OR ((shared_at IS NOT NULL) AND app.is_member((session_id)::uuid) AND app.has_shared_choice_on((session_id)::uuid, (proposal_id)::uuid) AND (EXISTS ( SELECT 1
    FROM proposal p
   WHERE ((p.id)::uuid = (proposal_choice.proposal_id)::uuid)))))) CHECK (-)
 proposal_choice definer_all FOR ALL TO mwf_definer USING (true) CHECK (true)
@@ -510,7 +510,7 @@ routine app.empathy_set_status(uuid,empathy_status,text): EXECUTE (ai_access)
 routine app.empathy_set_status(uuid,empathy_status,text): EXECUTE (mwf_definer)
 routine app.follow_up_abandon_if_dead(uuid): EXECUTE (mwf_definer)
 routine app.follow_up_abandon_if_dead(uuid): EXECUTE (worker_access)
-routine app.has_shared_choices(uuid): EXECUTE (mwf_definer)
+routine app.has_shared_choice_on(uuid,uuid): EXECUTE (mwf_definer)
 routine app.has_shared_needs(uuid): EXECUTE (mwf_definer)
 routine app.identity_subject(identity_provider): EXECUTE (mwf_definer)
 routine app.invitation_address_partner(uuid): EXECUTE (mwf_definer)
@@ -542,6 +542,7 @@ routine app.owns_persona(uuid): EXECUTE (mwf_definer)
 routine app.owns_reflection(uuid): EXECUTE (ai_access)
 routine app.owns_reflection(uuid): EXECUTE (mwf_definer)
 routine app.participant_presence(uuid,uuid): EXECUTE (mwf_definer)
+routine app.partner_choice_facts(uuid): EXECUTE (mwf_definer)
 routine app.proposal_share(uuid): EXECUTE (mwf_definer)
 routine app.reach_milestone(uuid,uuid,text,timestamp with time zone): EXECUTE (mwf_definer)
 routine app.release_push_tokens(push_token): EXECUTE (mwf_definer)
@@ -718,7 +719,7 @@ routine owner app.empathy_direction_status(): mwf_definer
 routine owner app.empathy_mark_delivery(uuid,delivery_status,timestamp with time zone): mwf_definer
 routine owner app.empathy_set_status(uuid,empathy_status,text): mwf_definer
 routine owner app.follow_up_abandon_if_dead(uuid): mwf_definer
-routine owner app.has_shared_choices(uuid): mwf_definer
+routine owner app.has_shared_choice_on(uuid,uuid): mwf_definer
 routine owner app.has_shared_needs(uuid): mwf_definer
 routine owner app.identity_subject(identity_provider): mwf_definer
 routine owner app.invitation_address_partner(uuid): mwf_definer
@@ -743,6 +744,7 @@ routine owner app.next_message_seq(uuid): mwf_definer
 routine owner app.owns_persona(uuid): mwf_definer
 routine owner app.owns_reflection(uuid): mwf_definer
 routine owner app.participant_presence(uuid,uuid): mwf_definer
+routine owner app.partner_choice_facts(uuid): mwf_definer
 routine owner app.proposal_share(uuid): mwf_definer
 routine owner app.reach_milestone(uuid,uuid,text,timestamp with time zone): mwf_definer
 routine owner app.release_push_tokens(push_token): mwf_definer
@@ -875,7 +877,7 @@ routine app.empathy_direction_status(): EXECUTE (app_access)
 routine app.empathy_mark_delivery(uuid,delivery_status,timestamp with time zone): EXECUTE (app_access)
 routine app.empathy_set_status(uuid,empathy_status,text): EXECUTE (app_access)
 routine app.follow_up_abandon_if_dead(uuid): EXECUTE (app_access)
-routine app.has_shared_choices(uuid): EXECUTE (app_access)
+routine app.has_shared_choice_on(uuid,uuid): EXECUTE (app_access)
 routine app.has_shared_needs(uuid): EXECUTE (app_access)
 routine app.identity_subject(identity_provider): EXECUTE (app_access)
 routine app.invitation_address_partner(uuid): EXECUTE (app_access)
@@ -897,6 +899,7 @@ routine app.need_revoke_share(uuid): EXECUTE (app_access)
 routine app.need_share(uuid,text): EXECUTE (app_access)
 routine app.owns_persona(uuid): EXECUTE (app_access)
 routine app.participant_presence(uuid,uuid): EXECUTE (app_access)
+routine app.partner_choice_facts(uuid): EXECUTE (app_access)
 routine app.proposal_share(uuid): EXECUTE (app_access)
 routine app.reach_milestone(uuid,uuid,text,timestamp with time zone): EXECUTE (app_access)
 routine app.release_push_tokens(push_token): EXECUTE (app_access)

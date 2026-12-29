@@ -87,7 +87,7 @@ describe production.
   cannot see), `app.choices_share` (the once-only share stamp, only on stances on shared proposals) and
   `T-proposal-substance-edit` (an edit of a proposal's substance replaces every participant's current choice on
   it); `T-choice-append-only` refuses any other change, for every writer. A co-participant reads a shared stance only
-  once they have shared one of their own (`app.has_shared_choices`, keyed on rows, not on the self-assertable
+  once they have shared one of their own on that same proposal (`app.has_shared_choice_on`, decision 10, keyed on rows, not on the self-assertable
   `choices_shared` milestone: APIB-3). Sharing releases only a proposal's CURRENT text: `proposal_revision` shows a
   co-participant only the revisions of a shared SHARED_PROPOSAL made strictly after its `shared_at` (both instants are
   rounded to the millisecond, so the tie stays the creator's, R2-2), so the earlier

@@ -102,8 +102,33 @@ describeTarget('Stage 4 stance visibility per proposal (decision 10)', () => {
     await declineOpenNeeds(bob);
     expect((await http(bob, 'post', '/sessions/' + ids.session + '/stage4/share-selections', {})).status).toBe(200);
 
+    // The database enforces the same rule: Ada reads none of Bob's rows on the new proposal, and still reads his
+    // row on the proposal she shared on.
+    const dbRows = async (user: string, proposalId: string, owner: string) =>
+      (
+        await run.as<{ decision: string }>(
+          'mwf_app',
+          user,
+          'SELECT decision::text AS decision FROM proposal_choice WHERE proposal_id = $1 AND user_id = $2',
+          [proposalId, owner],
+        )
+      ).map(r => r.decision);
+    expect(await dbRows(ada.id, fresh, bob.id)).toEqual([]);
+    expect(await dbRows(ada.id, checkin, bob.id)).toEqual(['WILLING']);
+    expect(await dbRows(bob.id, fresh, bob.id)).toEqual(['NOT_WILLING']);
+    const facts = await run.as<Record<string, unknown>>(
+      'mwf_app',
+      ada.id,
+      'SELECT * FROM app.partner_choice_facts($1)',
+      [ids.session],
+    );
+    expect(facts.some(f => f.proposal_id === fresh)).toBe(true);
+    expect(Object.keys(facts[0]).sort()).toEqual(['proposal_id', 'replaced_at', 'shared_at', 'user_id']);
+
     // Ada has shared before, but not on the new proposal: Bob's stance on it stays hidden …
     const before = await stateOf(ada);
+    // Bob has shared on every proposal: his overall status is unchanged by the hidden stance.
+    expect(before.partnerSelectionStatus).toBe('SUBMITTED');
     expect(cardOf(before, fresh).partnerDecisionVisible).toBeUndefined();
     expect(listed(before, fresh)).toBe(false);
     // … while his stance on a proposal she did share on stays visible.
@@ -114,12 +139,15 @@ describeTarget('Stage 4 stance visibility per proposal (decision 10)', () => {
     expect(cardOf(await stateOf(bob), fresh).partnerDecisionVisible).toBeUndefined();
 
     expect((await select(ada, 'WILLING')).status).toBe(200);
-    // A private choice is not a share.
+    // A private choice is not a share, in the database either.
+    expect(await dbRows(ada.id, fresh, bob.id)).toEqual([]);
     expect(cardOf(await stateOf(ada), fresh).partnerDecisionVisible).toBeUndefined();
     await declineOpenNeeds(ada);
     expect((await http(ada, 'post', '/sessions/' + ids.session + '/stage4/share-selections', {})).status).toBe(200);
 
     const after = await stateOf(ada);
+    expect(await dbRows(ada.id, fresh, bob.id)).toEqual(['NOT_WILLING']);
+    expect(await dbRows(bob.id, fresh, ada.id)).toEqual(['WILLING']);
     expect(cardOf(after, fresh).partnerDecisionVisible).toBe('NOT_WILLING');
     expect(listed(after, fresh)).toBe(true);
     expect(cardOf(await stateOf(bob), fresh).partnerDecisionVisible).toBe('WILLING');

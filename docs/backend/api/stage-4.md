@@ -326,7 +326,7 @@ the stream's `stage4Capture` / `stage4WalkthroughAction` metadata.
 `replaced_at` or note: comparing a replacement time with its successor's birth would reveal a private revision in
 between, and when it happened. `coverageAudit.updatedAt` counts the partner's rows by their share time.
 
-Sharing stances shares **no** proposal: each is shared by its own action, [Share a Proposal](#share-a-proposal) (H3, work-3q76; work-k5fk.37 for commitments). `app.choices_share` stamps only stances on shared proposals: a stance on one's own draft stays private, and the partner reads it only after the draft is shared and the stance is shared again. A co-participant reads a shared stance only once they have shared one of their own (`app.has_shared_choices`, APIB-3).
+Sharing stances shares **no** proposal: each is shared by its own action, [Share a Proposal](#share-a-proposal) (H3, work-3q76; work-k5fk.37 for commitments). `app.choices_share` stamps only stances on shared proposals: a stance on one's own draft stays private, and the partner reads it only after the draft is shared and the stance is shared again. A co-participant reads a shared stance only once they have shared one of their own on that same proposal (`app.has_shared_choice_on`, APIB-3, decision 10). `app.partner_choice_facts` gives the partner's overall stance status its content-free facts (which proposal, when shared, when replaced), never a decision or a note.
 
 ---
 

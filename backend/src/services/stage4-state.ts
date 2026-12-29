@@ -55,6 +55,7 @@ import {
   loadClosureItems,
   loadCoverage,
   loadDispositions,
+  loadPartnerChoiceFacts,
   loadProposals,
   loadStage4Needs,
   loadVisibleChoiceHistory,
@@ -606,6 +607,7 @@ export async function loadStage4View(sessionId: string, userId: string) {
     myShared,
     partnerShared,
     humans,
+    partnerFacts,
   ] = await Promise.all([
     loadProposals(sessionId, me),
     loadVisibleChoiceHistory(sessionId, me),
@@ -619,6 +621,7 @@ export async function loadStage4View(sessionId: string, userId: string) {
     hasMilestone(me, 'choices_shared'),
     partner ? hasMilestone({ sessionId, userId: partner }, 'choices_shared') : Promise.resolve(false),
     presentHumans(sessionId).then(list => list.map(h => h.userId)),
+    partner ? loadPartnerChoiceFacts(sessionId) : Promise.resolve([]),
   ]);
   // The current stances (the viewer's own; the partner's only shared ones — RLS reads no other) count for coverage
   // and the cards; the history shows what no longer stands (work-k5fk.39).
@@ -647,7 +650,7 @@ export async function loadStage4View(sessionId: string, userId: string) {
     partnerShared,
     // Over shared proposals only (R1-9b): a stance on the viewer's own draft never holds them at REVISING.
     myStatus: ownStanceStatus(myShared, history, me.userId, scope),
-    partnerStatus: partner ? sharedStanceStatus(partnerShared, history, partner, scope) : ('NOT_STARTED' as const),
+    partnerStatus: partner ? sharedStanceStatus(partnerShared, partnerFacts, partner, scope) : ('NOT_STARTED' as const),
     myCleared: needsChoosingAgainIds(history, me.userId, live),
     partnerRevising: partner ? revisingProposalIds(history, partner, scope.liveIds) : new Set<string>(),
   };

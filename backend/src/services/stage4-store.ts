@@ -25,7 +25,7 @@
  * H3, work-3q76); a co-participant's `proposal_choice` row is read only once
  * that participant shared it (shared_at, per row — a replaced shared row stays
  * readable as an earlier stance; work-k5fk.39), and only by a viewer who has
- * shared a stance of their own (APIB-3, in the policy); partner needs are
+ * shared a stance of their own on that proposal (APIB-3, decision 10, in the policy); partner needs are
  * `need_share` rows only.
  */
 
@@ -256,10 +256,22 @@ export async function loadVisibleChoiceHistory(sessionId: string, viewer: Seat):
     FROM proposal_choice c
     JOIN proposal pr ON pr.id = c.proposal_id AND pr.session_id = ${sessionId}::uuid
     WHERE c.session_id = ${sessionId}::uuid
-      AND (c.user_id = ${viewer.userId}::uuid OR c.shared_at IS NOT NULL)
+      AND (c.user_id = ${viewer.userId}::uuid
+           OR (c.shared_at IS NOT NULL
+               AND EXISTS (SELECT 1 FROM proposal_choice mine
+                            WHERE mine.session_id = c.session_id AND mine.proposal_id = c.proposal_id
+                              AND mine.user_id = ${viewer.userId}::uuid AND mine.shared_at IS NOT NULL)))
     ORDER BY c.created_at, c.id`,
     { note: 'proposal_choice.note' },
   );
+}
+
+/** Content-free facts of co-participants' shared choices (decision 10), for their overall stance status. */
+export async function loadPartnerChoiceFacts(sessionId: string): Promise<ChoiceFacts[]> {
+  return prisma.$queryRaw<ChoiceFacts[]>`
+    SELECT f.proposal_id AS "proposalId", f.user_id AS "userId", f.shared_at AS "sharedAt",
+           f.replaced_at AS "replacedAt"
+      FROM app.partner_choice_facts(${sessionId}::uuid) f`;
 }
 
 /** What the stance rules read of a choice row. */

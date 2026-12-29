@@ -1029,7 +1029,7 @@ npm run test:db -- needs-share.target -t "holds none of Bob"
 | 7 | Push tokens are used for 90 days after the last registration | 30, 90 or 180 days | 90 |
 | 8 | Add a Clerk `session.ended` webhook? | (a) no, rely on the 5-minute check (60 minutes when Clerk is unreachable); (b) yes ([what it needs](#sign-out-and-devices)) | (b) before beta; implemented |
 | 9 | Remove the `/realtime` voice WebSocket? It has no client (the app talks to AssemblyAI directly) | (a) keep; (b) remove | **Decided (b), implemented:** the endpoint, its tests and its smoke checks are removed; the app talks to AssemblyAI directly |
-| 10 | Stance visibility in Stage 4 is per session: after your first shared stance you see the partner's stance on every proposal they share later, before you choose on it | (a) per session (now); (b) per proposal | **Decided (b), implemented as the interim:** the partner's stance on a proposal (card, earlier stance, `partnerSelections`) shows only once the viewer has shared their own stance on that proposal; the partner's willingness on a need shows only once the viewer has shared on every proposal covering it. The Stage 4 sub-chat prompt follows the same rule. RLS still lets a viewer who shared once read the partner's shared rows; the API filters them. The later Stage 4 rebuild reveals only the overlap once both have finished choosing |
+| 10 | Stance visibility in Stage 4 is per session: after your first shared stance you see the partner's stance on every proposal they share later, before you choose on it | (a) per session (now); (b) per proposal | **Decided (b), implemented as the interim:** the partner's stance on a proposal (card, earlier stance, `partnerSelections`) shows only once the viewer has shared their own stance on that proposal; the partner's willingness on a need shows only once the viewer has shared on every proposal covering it. The Stage 4 sub-chat prompt follows the same rule. The `proposal_choice` RLS policy enforces the same per-proposal rule; the partner's overall status is computed from content-free facts that never carry a decision or a note. The later Stage 4 rebuild reveals only the overlap once both have finished choosing |
 | 11 | Does the alpha set a Sentry DSN? | (a) yes, with the scrubbers above and Sentry's server-side scrubbing on; (b) no, until a beta | (a), with server-side scrubbing and IP storage off |
 | 12 | Does the alpha host or its proxy write access logs? The text-to-speech words are in the URL until the fix in [section 7](#7-known-gaps). Our Caddyfile has no `log` directive, so Caddy writes none, and the API's request log drops queries; a different proxy may not | (a) turn access logs off or strip queries; (b) fix text to speech first | (a) now, (b) before beta |
 
@@ -1044,8 +1044,8 @@ npm run test:db -- needs-share.target -t "holds none of Bob"
 7. [`push-session-gate.ts`](../../backend/src/services/push-session-gate.ts#L27).
 8. [integrations.md](../architecture/integrations.md).
 9. Removed (`backend/src/server.ts` no longer attaches a voice WebSocket).
-10. [`app.has_shared_choices`](../../backend/scripts/target-shape/trailer.sql#L2085) and the
-    [`proposal_choice` policy](../../backend/scripts/target-shape/trailer.sql#L4185-L4188).
+10. [`app.has_shared_choice_on`](../../backend/scripts/target-shape/trailer.sql#L2086) and the
+    [`proposal_choice` policy](../../backend/scripts/target-shape/trailer.sql#L4214-L4217).
 11. [`server.ts`](../../backend/src/server.ts#L1-L15), [`_layout.tsx`](../../mobile/app/_layout.tsx#L23-L39).
 12. [`useSpeech.ts`](../../mobile/src/hooks/useSpeech.ts#L189-L198), [`infra/aws/Caddyfile`](../../infra/aws/Caddyfile).
 

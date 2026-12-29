@@ -935,7 +935,7 @@ describeTarget('row-level security: one cross-user test per table (work-k5fk.10.
       ]);
       // ... all but its revision history: sharing releases only the current text (work-k5fk.37, owner decision
       // 2026-11-25) — the before/after of a co-participant's commitment are never Bob's to read. Ada's shared stance
-      // on it stays hidden while Bob has shared none of his own (APIB-3, H3 work-3q76: app.has_shared_choices), and
+      // on it stays hidden while Bob has shared none of his own (APIB-3, H3 work-3q76: app.has_shared_choice_on), and
       // so does its place among the closure items, which is read through that stance (security_invoker view).
       expect(await bobSees()).toEqual([1, 1, 0, 0, 0]);
       expect(await count('mwf_app', carol, 'proposal', 'id = $1', [commitment])).toBe(0);
