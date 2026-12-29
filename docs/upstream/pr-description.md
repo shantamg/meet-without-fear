@@ -131,6 +131,8 @@ Detail: [alpha guide, section 1](https://github.com/phyrworks/meet-without-fear/
 - [ ] **Sign-in:** set `CLERK_SECRET_KEY` on the API and the matching publishable key in the app build
       (`EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`) and the website (`NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`). All three keys
       must come from the same Clerk instance.
+- [ ] **Sign-out webhook:** register `https://<api-host>/webhooks/clerk` in the Clerk dashboard for `session.ended`,
+      `session.removed` and `session.revoked`, and set `CLERK_WEBHOOK_SIGNING_SECRET` on the API.
 - [ ] **Realtime:** set `ABLY_API_KEY`.
 - [ ] **AI:** set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_REGION`, and confirm Bedrock model access in
       that region.
@@ -328,7 +330,7 @@ Detail: [alpha guide, invitations](https://github.com/phyrworks/meet-without-fea
 | **Why** | Ada signs out of the family tablet and her sister Cleo signs in. On `main` Cleo received Ada's notifications, which name Bob. |
 | **Where** | [`signOut.ts`](https://github.com/phyrworks/meet-without-fear/blob/46692185/mobile/src/services/signOut.ts#L43-L72), [`app.claim_push_token`](https://github.com/phyrworks/meet-without-fear/blob/46692185/backend/scripts/target-shape/trailer.sql#L1665-L1689) |
 
-No Clerk webhook exists yet. A `session.ended` webhook would clear the token at sign-out
+The Clerk webhook `POST /webhooks/clerk` clears the token at sign-out on `session.ended`, `session.removed` and `session.revoked`
 ([decision 8](#3-decisions-needed)).
 
 Detail: [alpha guide, sign-out and devices](https://github.com/phyrworks/meet-without-fear/blob/phoenix/base/docs/upstream/alpha-guide.md#sign-out-and-devices)

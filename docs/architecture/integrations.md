@@ -155,7 +155,7 @@ status: living
   - Mobile: `@clerk/clerk-expo` with session-based auth
   - Website: `@clerk/nextjs` with Next.js middleware
   - Token flow: Mobile gets JWT from Clerk, passes in `Authorization: Bearer` header to API
-  - User sync: no Clerk webhooks; the auth middleware creates the `user` row and its `user_identity` (provider `clerk`, subject = the Clerk user id) on the first authenticated request, through `mwf_auth`'s `app.create_user`, from the Clerk user's verified primary email only, and never re-binds an existing account by email (see `docs/backend/api/auth.md`)
+  - User sync: no Clerk user webhooks; the auth middleware creates the `user` row and its `user_identity` (provider `clerk`, subject = the Clerk user id) on the first authenticated request, through `mwf_auth`'s `app.create_user`, from the Clerk user's verified primary email only, and never re-binds an existing account by email (see `docs/backend/api/auth.md`)
 
 **Session Handling:**
 - Mobile: Clerk session stored in Expo Secure Store
@@ -234,6 +234,7 @@ status: living
 - `DATABASE_URL` - PostgreSQL connection
 - `ABLY_API_KEY` - Real-time messaging
 - `CLERK_SECRET_KEY` - Auth verification
+- `CLERK_WEBHOOK_SIGNING_SECRET` - Optional; verifies incoming Clerk session webhooks
 - `AWS_REGION` - AWS region for Bedrock (default: us-east-1)
 - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` - AWS credentials
 - `BEDROCK_HAIKU_MODEL_ID`, `BEDROCK_SONNET_MODEL_ID` - Claude model IDs
@@ -273,16 +274,30 @@ status: living
 ## Webhooks & Callbacks
 
 **Incoming Webhooks:**
-- None. No webhook receivers are implemented for Clerk, Stripe, or other services.
+- Clerk: `POST /webhooks/clerk` (production: https://api.meetwithoutfear.com/webhooks/clerk), implemented in
+  `backend/src/routes/clerk-webhook.ts`. It is mounted at the root, not under `/api`. Caddy forwards the path unchanged.
+  It needs no user authentication: the raw body is captured before the JSON parser and verified with Svix using
+  `CLERK_WEBHOOK_SIGNING_SECRET` (one per environment). Missing or invalid signatures, and timestamps more than five
+  minutes off, are refused with 400. Bodies are limited to 256 kb; compressed bodies are refused.
+- `session.ended`, `session.removed` and `session.revoked` all carry the session id in `data.id`. For each,
+  `mwf_worker` clears every push token still bound to that session through `clearEndedSessionTokenAsWorker`, only while
+  the device row still holds that token with that session, so a newer registration on the same phone stays. Other
+  signed event types get 200 and are ignored.
+- Repeated deliveries: the process remembers processed `svix-id` values for 15 minutes (at most 10,000,
+  in memory, as hashes). There is no persistent delivery table: across restarts or processes, repeating the clear is
+  harmless because it only affects the ended session. A database failure answers 500 and is not remembered, so Clerk
+  retries it.
+- If `CLERK_WEBHOOK_SIGNING_SECRET` is unset or invalid, the server starts, logs a warning, and the route answers 503.
+- Register the endpoint in the Clerk dashboard for `session.ended`, `session.removed` and `session.revoked`, and store its
+  signing secret as `CLERK_WEBHOOK_SIGNING_SECRET` (`/etc/mwf/application.env` on AWS).
 - Clerk sign-out and push (owner decision 2026-12-14): a push token is bound to the Clerk sign-in that registered it,
-  and before sending, the backend asks Clerk whether that sign-in is still active (`clerkClient.sessions.getSession`,
-  5-minute cache, 2-second lookup timeout; see `docs/backend/api/auth.md`). So a sign-out normally reaches push
-  within about 5 minutes, on the next push attempt. While Clerk cannot be reached, a cached `active` answer is used
-  for up to 60 minutes (`SESSION_STATUS_STALE_MS`), so in an outage a signed-out phone can keep getting pushes for
-  up to an hour. Clearing the token at the moment of sign-out would need a Clerk `session.ended` webhook receiver. That
-  receiver must verify Clerk's Svix signature with a signing secret (a new `CLERK_WEBHOOK_SIGNING_SECRET` in each
-  environment), must reject unsigned or replayed deliveries, and would clear tokens through `mwf_worker`'s
-  only-to-NULL grant. It is not built; it needs the owner to create the endpoint in Clerk and store the secret.
+  and before sending, the backend still asks Clerk whether that sign-in is active (`clerkClient.sessions.getSession`,
+  5-minute cache, 2-second lookup timeout; see `docs/backend/api/auth.md`). This remains the fallback if the webhook is
+  not configured, delayed or missed, or if a registration races with the webhook. Without the webhook, a sign-out
+  that never reached the server stops pushes within about 5 minutes, or up to 60 minutes while Clerk cannot be
+  reached (`SESSION_STATUS_STALE_MS`), on the next push attempt.
+- No webhook receivers are implemented for Stripe or other services. Clerk user creation and profile changes are not
+  synced by webhook.
 
 **Outgoing Webhooks:**
 - Not detected - No outbound webhooks to external services

@@ -379,7 +379,7 @@ async function handleClerkAuth(req: Request, res: Response, next: NextFunction, 
         }
         // `name` is GENERATED from first/last (spec §1.7): never written. Profile
         // data is copied from Clerk once, at first login; there are no Clerk
-        // webhooks, so later Clerk-side changes are not synced.
+        // user webhooks, so later Clerk-side changes are not synced.
         // OD-4 (work-k5fk.9): a Clerk name is trimmed and clamped to the person_name bound (100), or NULL —
         // a long or blank name never refuses the sign-in.
         userId = await createFirstLoginUser(clerkUserId, {

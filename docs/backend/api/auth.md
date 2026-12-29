@@ -163,6 +163,14 @@ Call it before signing out, so the signed-out account stops receiving pushes on 
 
 ---
 
+## Clerk Session Webhook
+
+`POST /webhooks/clerk` (root path, not under `/api`) receives Clerk's `session.ended`, `session.removed` and
+`session.revoked` events, authenticated by the Svix signature, and clears that session's push tokens as `mwf_worker`.
+See [integrations.md](../../architecture/integrations.md), "Webhooks & Callbacks".
+
+---
+
 ## Ably Token
 
 Get an Ably token for real-time connections.
