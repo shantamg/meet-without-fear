@@ -197,6 +197,22 @@ export async function clearEndedSessionTokenAsWorker(
   return cleared > 0;
 }
 
+/**
+ * Clerk reports that a sign-in session ended, was removed or was revoked (routes/clerk-webhook.ts). The worker reads
+ * the tokens still bound to it and clears each through the same compare-and-clear as the push job. Returns how many
+ * were cleared.
+ */
+export async function clearEndedSessionTokensAsWorker(authSessionId: string): Promise<number> {
+  const rows = await getWorkerPrisma().$queryRaw<Array<{ user_id: string; push_token: string }>>`
+    SELECT user_id::text AS user_id, push_token FROM user_device
+    WHERE auth_session_id = ${authSessionId} AND push_token IS NOT NULL`;
+  let cleared = 0;
+  for (const row of rows) {
+    if (await clearEndedSessionTokenAsWorker(row.user_id, row.push_token, authSessionId)) cleared += 1;
+  }
+  return cleared;
+}
+
 // ============================================================================
 // Mood (mood_reading)
 // ============================================================================

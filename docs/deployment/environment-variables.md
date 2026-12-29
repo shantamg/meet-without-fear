@@ -32,6 +32,7 @@ All required environment variables for Meet Without Fear services.
 
 | Variable | Description | Default |
 |----------|-------------|---------|
+| `CLERK_WEBHOOK_SIGNING_SECRET` | Signing secret (`whsec_...`) of the Clerk webhook endpoint `POST /webhooks/clerk`. Unset or invalid: the server logs a warning at startup and the route answers 503. | (none) |
 | `REQUIRE_FIELD_ENCRYPTION` | Set to `true` to make a missing `FIELD_ENCRYPTION_KEY` a fatal startup error. Re-enable before public launch. | `false` |
 | `REDIS_URL` | Redis connection string | (none - in-memory fallback) |
 | `LOG_LEVEL` | Logging verbosity | `info` |
@@ -194,6 +195,7 @@ const envSchema = z.object({
   OPS_DATABASE_URL: z.string().url().optional(),
   AUTH_DATABASE_URL: z.string().url().optional(),
   JWT_SECRET: z.string().min(32),
+  CLERK_WEBHOOK_SIGNING_SECRET: z.string().optional(), // see backend/src/routes/clerk-webhook.ts clerkWebhookEnvSchema
   JWT_REFRESH_SECRET: z.string().min(32),
   ABLY_API_KEY: z.string(),
   AWS_ACCESS_KEY_ID: z.string(),

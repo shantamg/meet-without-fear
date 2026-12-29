@@ -8,14 +8,14 @@
  *   (b) the Clerk sign-in session it was registered in (user_device.auth_session_id, the verified token's sid) is
  *       still active.
  *
- * The backend has no Clerk webhooks, so (b) asks Clerk (`clerkClient.sessions.getSession`, @clerk/backend 2.x), with
+ * As a fallback to the Clerk webhook (routes/clerk-webhook.ts), (b) asks Clerk (`clerkClient.sessions.getSession`, @clerk/backend 2.x), with
  * the answer cached in memory per session for SESSION_STATUS_FRESH_MS; a lookup gets CLERK_LOOKUP_TIMEOUT_MS and a
  * slower one counts as a lookup failure. A session that is no longer active (or that
  * Clerk no longer knows: 404) is ended: its token is not used and is cleared, by the worker, only while the row still
  * holds that token with that session (AR2-6: the owner may have signed in again and re-registered it meanwhile). When Clerk cannot be asked, a cached answer up to
  * SESSION_STATUS_STALE_MS old is used; without one the token is not used (fail closed), nothing is cleared, and a
  * count is logged with no ids. A token with no recorded session is used only under the e2e auth bypass, where there is
- * no Clerk session to check. A Clerk `session.ended` webhook would be the better signal
+ * no Clerk session to check. The Clerk webhook clears an ended session's tokens when Clerk delivers the event
  * (docs/architecture/integrations.md).
  */
 

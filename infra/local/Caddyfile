@@ -7,7 +7,7 @@
 }
 
 :8080 {
-	@api path /api /api/* /health /realtime /realtime/*
+	@api path /api /api/* /health /realtime /realtime/* /webhooks/clerk
 	handle @api {
 		reverse_proxy api:3000 {
 			flush_interval -1

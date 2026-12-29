@@ -402,7 +402,7 @@ From [`docs/backend/api/invitations.md`](../backend/api/invitations.md):
 | **Why** | Ada signs out of the family tablet and her sister Cleo signs in. On `main` the tablet kept receiving Ada's notifications, which name Bob, under Cleo's account, and the tray still held Ada's. If Ada's sign-out request never reached the server (offline, app killed), nothing ever cleared her token. |
 | **Where** | [`signOut.ts`](../../mobile/src/services/signOut.ts#L43-L72), [`push-session-gate.ts`](../../backend/src/services/push-session-gate.ts#L1-L36), [`app.claim_push_token`](../../backend/scripts/target-shape/trailer.sql#L1665-L1689), [re-register interval](../../mobile/src/services/notifications.ts#L44-L60) |
 
-<details><summary>Detail: how the server decides whether a token is still good, and what a Clerk webhook would add</summary>
+<details><summary>Detail: how the server decides whether a token is still good, and what the Clerk webhook adds</summary>
 
 - `POST /auth/push-token` calls `app.claim_push_token`, which clears the token from any other account and records
   the Clerk session id (`sid`) of the verified token, never one from the request body
@@ -416,16 +416,19 @@ From [`docs/backend/api/invitations.md`](../backend/api/invitations.md):
   ([`user-settings.ts`](../../backend/src/services/user-settings.ts#L183-L198)).
 - If Clerk cannot be asked, a cached answer up to 60 minutes old is used; with none, no push is sent (fail closed).
 - So a sign-out that never reached our server still stops pushes within about 5 minutes, or up to 60 if Clerk is
-  unreachable. Until then the phone can show a notification whose title names the partner
+  unreachable, when the Clerk webhook is not configured or its delivery is missed. Until then the phone can show a notification whose title names the partner
   ([section 7](#7-known-gaps)).
 - No request waits on a push: the partner notifications and the invitation push start without being awaited.
 - On the phone, sign-out drops a registration still in flight, so the next account registers its own token
   ([`notifications.ts`](../../mobile/src/services/notifications.ts#L72-L78)).
-- **There is no Clerk webhook.** A `session.ended` webhook would clear the token at the moment of sign-out. It needs:
-  an endpoint that verifies Clerk's Svix signature with a signing secret (a new `CLERK_WEBHOOK_SIGNING_SECRET` per
-  environment), rejects unsigned or replayed deliveries, and clears tokens through `mwf_worker`'s clear-only grant;
-  plus the endpoint registered in the Clerk dashboard. See [integrations.md](../architecture/integrations.md),
-  "Webhooks & Callbacks". This is a decision for you ([section 10](#10-decisions-needed)).
+- **A Clerk webhook clears tokens when a session ends.** `POST /webhooks/clerk` receives `session.ended`,
+  `session.removed` and `session.revoked`, verifies Clerk's Svix signature with `CLERK_WEBHOOK_SIGNING_SECRET` (one per
+  environment), rejects unsigned and stale deliveries, and clears tokens as `mwf_worker`, only while
+  the device row still holds that token with that session. A repeated delivery has no further effect.
+  The check before each push remains as a fallback. If the
+  secret is unset, the server starts with a warning and the route answers 503. The endpoint must be registered in the
+  Clerk dashboard for those three events. See [integrations.md](../architecture/integrations.md),
+  "Webhooks & Callbacks".
 - `DELETE /auth/push-token` with no body clears every device of the caller.
 - Finding ids: M17, M18, AR-11, AR-13 (our labels).
 
@@ -881,7 +884,7 @@ lists already include `alpha`.
 | AI telemetry attribution | a prompt that quotes the partner is recorded as the caller's own, so it survives the partner's account deletion | record whose content a prompt holds |
 | Text to speech in the URL | the app sends the words to speak in the query string of `GET /tts`, on native and web ([`useSpeech.ts`](../../mobile/src/hooks/useSpeech.ts#L189-L198), [`useSpeech.web.ts`](../../mobile/src/hooks/useSpeech.web.ts#L100-L116)); proxies and access logs can keep it | POST the text, get a short-lived id, then GET the audio by id (the native download call cannot send a body) |
 | Touch breadcrumbs | the app's touch breadcrumbs were not audited for user text | audit, or turn them off |
-| Signed-out phone | after a sign-out that never reached the server, the phone can get pushes for up to 5 minutes (60 if Clerk is unreachable), and the lock-screen title names the partner | the Clerk webhook ([decision 8](#10-decisions-needed)); generic titles |
+| Signed-out phone | if a sign-out reached neither the server nor the Clerk webhook, the phone can get pushes for up to 5 minutes (60 if Clerk is unreachable), and the lock-screen title names the partner | generic titles |
 | Activity status off | Ably presence and the partner's stage times ignore it | [decisions 1 and 2](#10-decisions-needed) |
 | Tending privacy | which check-in text stays private is decided in application code; the database does not check it | a check in the check-in function |
 | Crisis check coverage | it runs on the session chat and Inner Thoughts only, not on the other free-text AI chats (for example the Stage 2 refinement chat and the Stage 4 sub-chat) | a product decision on where it belongs |
@@ -1019,7 +1022,7 @@ npm run test:db -- needs-share.target -t "holds none of Bob"
 | 5 | Two invitation accepts at the same moment: one gets 400 "not ready" | (a) leave; (b) answer 409 | (b): it is a conflict |
 | 6 | Quote the topic frame to the AI as the inviter's text? | (a) leave it unlabeled; (b) quote it as partner text for the invitee's AI | (b): it is the inviter's words |
 | 7 | Push tokens are used for 90 days after the last registration | 30, 90 or 180 days | 90 |
-| 8 | Add a Clerk `session.ended` webhook? | (a) no, rely on the 5-minute check (60 minutes when Clerk is unreachable); (b) yes ([what it needs](#sign-out-and-devices)) | (b) before beta |
+| 8 | Add a Clerk `session.ended` webhook? | (a) no, rely on the 5-minute check (60 minutes when Clerk is unreachable); (b) yes ([what it needs](#sign-out-and-devices)) | (b) before beta; implemented |
 | 9 | Remove the `/realtime` voice WebSocket? It has no client (the app talks to AssemblyAI directly) | (a) keep; (b) remove | (b) |
 | 10 | Stance visibility in Stage 4 is per session: after your first shared stance you see the partner's stance on every proposal they share later, before you choose on it | (a) per session (now); (b) per proposal | (b) |
 | 11 | Does the alpha set a Sentry DSN? | (a) yes, with the scrubbers above and Sentry's server-side scrubbing on; (b) no, until a beta | (a), with server-side scrubbing and IP storage off |
