@@ -68,7 +68,7 @@ infra/local/reset.sh --yes # down, drop volume mwf_local_postgres, up (fresh bas
 
 | What | Where |
 |---|---|
-| Web app + API (one origin) | `http://127.0.0.1:18180` (`MWF_LOCAL_PORT`) — `/api/*`, `/health`, `/realtime` go to the API, everything else is the web export |
+| Web app + API (one origin) | `http://127.0.0.1:18180` (`MWF_LOCAL_PORT`) — `/api/*`, `/health` go to the API, everything else is the web export |
 | PostgreSQL (admin) | `127.0.0.1:15433` (`MWF_LOCAL_DB_PORT`), database `mwf`, superuser `postgres`; passwords in `infra/local/.local/secrets.env` |
 | Compose project | `mwf-local` (production's is `mwf`) |
 | Volumes | `mwf_local_postgres`, `mwf_local_caddy_data`, `mwf_local_caddy_config` |
@@ -159,8 +159,7 @@ Ably and asserts that the bypass is *rejected* — the opposite of the replica. 
 it checks: `/health`; the web export (SPA fallback, and the bundle targets the origin); that a
 request without credentials is refused (no Clerk here: 500 "Authentication not configured";
 production answers 401) and a non-uuid bypass id gets 401; `seed-session` and reads as both
-partners; an SSE message turn with the mocked AI and its persistence; the `/realtime` WebSocket
-upgrade through Caddy (invalid auth → close 1008); then that the smoke message is not stored as
+partners; an SSE message turn with the mocked AI and its persistence; then that the smoke message is not stored as
 plaintext, and `POST /api/e2e/cleanup`. It prints `SMOKE PASSED`.
 
 ## E2E against the replica

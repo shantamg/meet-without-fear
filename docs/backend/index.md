@@ -60,7 +60,7 @@ These rules are constitutional and must never be compromised:
 - **AI Models**: AWS Bedrock (Haiku for mechanics, Sonnet for facilitation)
 - **Auth**: Clerk (JWT validation, account deletion handoff)
 - **Email**: Resend (transactional; not outbound invitation delivery)
-- **Voice**: AssemblyAI Universal Streaming (real-time transcription via `realtime-transcription.ts`; WebSocket upgrade is unauthenticated — auth uses a first-message pattern: the client sends `{ type: "auth", token: "<clerk-jwt>" }` as the first WebSocket message; connections that omit or fail auth are closed with code 1008 after a 5-second timeout)
+- **Voice**: AssemblyAI Universal Streaming (the app connects to AssemblyAI directly with a temporary token from `POST /api/v1/voice/token`)
 - **Infrastructure**: AWS Lightsail (Caddy, API and private PostgreSQL containers); see [the AWS runbook](../../infra/aws/README.md)
 
 ## Dual-Layer Data Strategy

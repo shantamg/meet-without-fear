@@ -3,7 +3,6 @@
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const Ably = require('ably');
-const WebSocket = require('ws');
 const base = process.env.MWF_TEST_BASE || 'http://127.0.0.1:18080';
 const token = fs.readFileSync(process.env.MWF_TEST_TOKEN_FILE, 'utf8').trim();
 const headers = {Authorization:`Bearer ${token}`,'Content-Type':'application/json'};
@@ -42,12 +41,5 @@ async function api(path, body) {
   await new Promise(resolve=>setTimeout(resolve,1500));
   assert.ok(events.length>0,'Expected real Ably delivery for the unshared test session');
   realtime.close();
-  const wsResult=await new Promise((resolve,reject)=>{
-    const ws=new WebSocket(base.replace(/^http/,'ws')+'/realtime');
-    const timer=setTimeout(()=>{ws.terminate();reject(new Error('WS timeout'));},10000);
-    ws.on('open',()=>ws.send(JSON.stringify({type:'auth',token:'invalid'})));
-    ws.on('close',(code)=>{clearTimeout(timer);resolve(code);});ws.on('error',reject);
-  });
-  assert.equal(wsResult,1008,'WebSocket upgrade should succeed and invalid auth should be rejected');
-  console.log(JSON.stringify({sessionId:id,sse:{chunks,firstChunkMs:firstChunk,totalMs:elapsed,events:types},ablyEvents:events,persistence:'passed',websocketInvalidAuthClose:wsResult}));
+  console.log(JSON.stringify({sessionId:id,sse:{chunks,firstChunkMs:firstChunk,totalMs:elapsed,events:types},ablyEvents:events,persistence:'passed'}));
 })().catch(e=>{console.error(e.message);process.exit(1);});

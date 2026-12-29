@@ -4,11 +4,10 @@
 // variant checks the same layers through the one local origin instead:
 // health, the web export, auth (none / bad bypass / bypass), the E2E seeder,
 // reads as both partners, an SSE message turn with the mocked AI and its
-// persistence, the /realtime WebSocket upgrade, and E2E cleanup.
+// persistence, and E2E cleanup.
 // Prints one JSON line per check; the last line carries the ids smoke.sh needs.
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const WebSocket = require('ws');
 
 const base = process.env.MWF_LOCAL_ORIGIN || 'http://127.0.0.1:18180';
 const tag = crypto.randomBytes(4).toString('hex');
@@ -92,16 +91,6 @@ async function req(path, { as, body, method } = {}) {
   assert.equal(history.status, 200);
   assert.ok(JSON.stringify(history.data).includes(content), 'user message persists and reads back decrypted');
   ok('sse-turn', { chunks, firstChunkMs: first, totalMs: Date.now() - t0, events: [...new Set(events)] });
-
-  const close = await new Promise((resolve, reject) => {
-    const ws = new WebSocket(base.replace(/^http/, 'ws') + '/realtime');
-    const timer = setTimeout(() => { ws.terminate(); reject(new Error('WS timeout')); }, 10000);
-    ws.on('open', () => ws.send(JSON.stringify({ type: 'auth', token: 'invalid' })));
-    ws.on('close', (code) => { clearTimeout(timer); resolve(code); });
-    ws.on('error', reject);
-  });
-  assert.equal(close, 1008, 'WebSocket upgrade through Caddy, invalid auth closed 1008');
-  ok('realtime-websocket', { close });
 
   // Hand the plaintext marker to smoke.sh (it checks the column at rest), then clean up there.
   console.log(JSON.stringify({ check: 'done', ok: true, tag, soloSessionId: sid, marker: `Local replica smoke ${tag}` }));

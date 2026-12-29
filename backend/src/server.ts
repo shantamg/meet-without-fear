@@ -21,7 +21,6 @@ import app from './app';
 import { warnIfClerkWebhookUnavailable } from './routes/clerk-webhook';
 import { logger } from './lib/logger';
 import { prisma, verifyRuntimeConnections } from './lib/prisma';
-import { attachRealtimeWebSocket } from './services/realtime-transcription';
 import { E2E_BYPASS_ENVIRONMENTS, isE2EBypassMisconfigured } from './lib/e2e-bypass';
 
 // Fail fast: E2E_AUTH_BYPASS is honoured only with NODE_ENV in
@@ -63,11 +62,8 @@ warnIfClerkWebhookUnavailable();
 
 const PORT = process.env.PORT || 3000;
 
-// Create HTTP server from Express app (required for WebSocket upgrade handling)
+// Create HTTP server from Express app
 const server = createServer(app);
-
-// Attach /realtime WebSocket endpoint for real-time transcription
-attachRealtimeWebSocket(server);
 
 // work-k5fk.10.3: refuse to serve on a superuser, BYPASSRLS or object-owning
 // database login (lib/prisma-role-guard.ts) — checked before listening.

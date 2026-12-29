@@ -6,7 +6,7 @@
 #     every behavioural consequence is listed in the doc;
 #   - every published port binds 127.0.0.1 (the auth bypass lets anyone who
 #     reaches the API impersonate any user);
-#   - Caddy serves the Expo web export and proxies /api, /health, /realtime on
+#   - Caddy serves the Expo web export and proxies /api, /health on
 #     one origin instead of terminating TLS for api.meetwithoutfear.com;
 #   - the database (work-k5fk.10.6) is production's: the image from build-db-image.sh (pgaudit), init-db.sh
 #     then ownership.sql, TLS from db-tls.sh, pg_hba.conf rendered by up.sh from infra/aws/pg_hba.conf with

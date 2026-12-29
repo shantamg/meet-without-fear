@@ -603,7 +603,7 @@ knowledge-base screens that call `/inner-thoughts/knowledge-base/*` hit routes t
 | Unread badge | session `updatedAt` after last view | a message in your own conversation after last view | "partner joined" no longer badges | |
 | `analyzing` in `GET /empathy/status` | true while analyzing | always `false` | the status no longer exists | [`empathy-status.ts`](../../backend/src/services/empathy-status.ts#L182) |
 | Partner text in prompts | raw, as assistant-role turns | labeled and quoted, never the assistant role | a partner's message could instruct the other's AI | [`input-sanitizer.ts`](../../backend/src/services/input-sanitizer.ts#L67) |
-| Voice WebSocket `/realtime` | 100 MiB frames before auth | 64 KiB | one request could exhaust memory | [`realtime-transcription.ts`](../../backend/src/services/realtime-transcription.ts#L50) |
+| Voice WebSocket `/realtime` | 100 MiB frames before auth | removed | the app talks to AssemblyAI directly | — |
 | Ids | CUID | UUID (v7 for new rows); message id `<conversationId>:<seq>` | database-minted, ordered ids | [section 4](#4-api-changes-for-client-developers) |
 | `prisma migrate dev` | used | removed from scripts and docs | the schema is hand-written SQL | [section 5](#changing-the-schema) |
 | A failed Decline on the home screen | showed the accept error ("Could not accept…") | "Could not decline…" | the message named the wrong action | [`useInvitation.ts`](../../mobile/src/hooks/useInvitation.ts#L69-L85) |
@@ -1023,7 +1023,7 @@ npm run test:db -- needs-share.target -t "holds none of Bob"
 | 6 | Quote the topic frame to the AI as the inviter's text? | (a) leave it unlabeled; (b) quote it as partner text for the invitee's AI | (b): it is the inviter's words |
 | 7 | Push tokens are used for 90 days after the last registration | 30, 90 or 180 days | 90 |
 | 8 | Add a Clerk `session.ended` webhook? | (a) no, rely on the 5-minute check (60 minutes when Clerk is unreachable); (b) yes ([what it needs](#sign-out-and-devices)) | (b) before beta; implemented |
-| 9 | Remove the `/realtime` voice WebSocket? It has no client (the app talks to AssemblyAI directly) | (a) keep; (b) remove | (b) |
+| 9 | Remove the `/realtime` voice WebSocket? It has no client (the app talks to AssemblyAI directly) | (a) keep; (b) remove | **Decided (b), implemented:** the endpoint, its tests and its smoke checks are removed; the app talks to AssemblyAI directly |
 | 10 | Stance visibility in Stage 4 is per session: after your first shared stance you see the partner's stance on every proposal they share later, before you choose on it | (a) per session (now); (b) per proposal | (b) |
 | 11 | Does the alpha set a Sentry DSN? | (a) yes, with the scrubbers above and Sentry's server-side scrubbing on; (b) no, until a beta | (a), with server-side scrubbing and IP storage off |
 | 12 | Does the alpha host or its proxy write access logs? The text-to-speech words are in the URL until the fix in [section 7](#7-known-gaps). Our Caddyfile has no `log` directive, so Caddy writes none, and the API's request log drops queries; a different proxy may not | (a) turn access logs off or strip queries; (b) fix text to speech first | (a) now, (b) before beta |
@@ -1038,7 +1038,7 @@ npm run test:db -- needs-share.target -t "holds none of Bob"
 6. [`context-formatters.ts`](../../backend/src/services/context-formatters.ts#L182), [`stage-prompts.ts`](../../backend/src/services/stage-prompts.ts#L1336).
 7. [`push-session-gate.ts`](../../backend/src/services/push-session-gate.ts#L27).
 8. [integrations.md](../architecture/integrations.md).
-9. [`realtime-transcription.ts`](../../backend/src/services/realtime-transcription.ts#L75-L80).
+9. Removed (`backend/src/server.ts` no longer attaches a voice WebSocket).
 10. [`app.has_shared_choices`](../../backend/scripts/target-shape/trailer.sql#L2085) and the
     [`proposal_choice` policy](../../backend/scripts/target-shape/trailer.sql#L4185-L4188).
 11. [`server.ts`](../../backend/src/server.ts#L1-L15), [`_layout.tsx`](../../mobile/app/_layout.tsx#L23-L39).
