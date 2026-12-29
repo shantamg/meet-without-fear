@@ -3,6 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import compression from 'compression';
 import routes from './routes';
+import clerkWebhookRoutes, { CLERK_WEBHOOK_PATH, clerkWebhookBody } from './routes/clerk-webhook';
 import { requestContextMiddleware } from './middleware/request-context';
 import { errorHandler, notFoundHandler } from './middleware/errors';
 import { scannerFilter } from './middleware/scanner-filter';
@@ -73,6 +74,9 @@ app.use(
 );
 
 // Body parsing. Compressed request bodies are refused with 415 (work-r3dq): see middleware/body-parsing.ts
+// Clerk webhook: verify the exact bytes Clerk signed, before the JSON parser reads them.
+app.post(CLERK_WEBHOOK_PATH, ...clerkWebhookBody);
+
 app.use(jsonBodyParser);
 app.use(urlencodedBodyParser);
 
@@ -100,6 +104,9 @@ app.use((req, res, next) => {
 app.get('/health', (_, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
+
+// Root path, exactly /webhooks/clerk (not under /api). Authenticated by the Svix signature only.
+app.use(CLERK_WEBHOOK_PATH, clerkWebhookRoutes);
 
 // Global rate limit — 100 req/min per user safety net (before route-specific limits)
 app.use('/api', globalRateLimit);

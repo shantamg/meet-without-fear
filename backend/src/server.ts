@@ -16,6 +16,7 @@ Sentry.init({
 
 import { createServer } from 'http';
 import app from './app';
+import { warnIfClerkWebhookUnavailable } from './routes/clerk-webhook';
 import { logger } from './lib/logger';
 import { prisma, verifyRuntimeConnections } from './lib/prisma';
 import { attachRealtimeWebSocket } from './services/realtime-transcription';
@@ -55,6 +56,8 @@ if (!process.env.FIELD_ENCRYPTION_KEY && process.env.NODE_ENV === 'production') 
       'REQUIRE_FIELD_ENCRYPTION=true) before launch.',
   );
 }
+
+warnIfClerkWebhookUnavailable();
 
 const PORT = process.env.PORT || 3000;
 
