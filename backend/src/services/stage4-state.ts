@@ -218,7 +218,13 @@ function buildCoverageAudit(
   declined: Set<string>,
   updatedAt: Date | null,
   revealPartner: boolean,
+  sharedOn: ReadonlySet<string>,
 ): Stage4CoverageAuditDTO {
+  // Per proposal (decision 10, interim): the partner's willingness on a need is given only once the viewer has shared
+  // their own stance on every proposal covering it; otherwise a covered need is listed as partial, so the bucket
+  // does not say the partner is willing.
+  const partnerVisibleOn = (row: CoverageView) =>
+    revealPartner && row.coveringProposalIds.every(id => sharedOn.has(id));
   const dto = rows.map((row): CoverageRowDTO & { status: string } => ({
     id: row.id,
     label: row.label,
@@ -229,8 +235,8 @@ function buildCoverageAudit(
     hasProposal: row.hasProposal,
     onlyMyDrafts: row.onlyMyDrafts,
     iAmWilling: row.willingUserIds.includes(me),
-    ...(revealPartner && partner ? { partnerWilling: row.willingUserIds.includes(partner) } : {}),
-    status: row.coverageStatus,
+    ...(partnerVisibleOn(row) && partner ? { partnerWilling: row.willingUserIds.includes(partner) } : {}),
+    status: row.coverageStatus === 'COVERED' && !partnerVisibleOn(row) ? 'PARTIAL' : row.coverageStatus,
   }));
   const byStatus = (status: string): CoverageRowDTO[] =>
     dto.filter(r => r.status === status).map(({ status: _s, ...r }) => r);
@@ -282,8 +288,12 @@ function buildProposalCard(
   stances: CardStances,
   rows: CoverageView[],
   revealPartner: boolean,
+  sharedOn: ReadonlySet<string>,
 ): ProposalCardDTO {
   const { current, history } = stances;
+  // Per proposal (decision 10, interim): the partner's stance on a proposal shows only once the viewer has shared
+  // their own stance on that proposal.
+  const revealHere = revealPartner && sharedOn.has(proposal.id);
   const mine = current.find(c => c.proposalId === proposal.id && c.userId === me);
   const theirs = partner
     ? current.find(c => c.proposalId === proposal.id && c.userId === partner && c.sharedAt !== null)
@@ -294,7 +304,7 @@ function buildProposalCard(
       .at(-1);
   const myEarlier = stances.myCleared.has(proposal.id) ? earlier(lastOf(me, false)) : undefined;
   const partnerEarlier =
-    revealPartner && partner && stances.partnerRevising.has(proposal.id) ? earlier(lastOf(partner, true)) : undefined;
+    revealHere && partner && stances.partnerRevising.has(proposal.id) ? earlier(lastOf(partner, true)) : undefined;
   const byId = new Map(rows.map(r => [r.id, r]));
   const linked = proposal.needIds
     .map(id => byId.get(id))
@@ -334,7 +344,7 @@ function buildProposalCard(
     status: proposal.status as Stage4ProposalStatus,
     version: proposal.substanceVersion,
     myDecision: mine?.decision as Stage4SelectionDecision | undefined,
-    partnerDecisionVisible: revealPartner ? (theirs?.decision as Stage4SelectionDecision | undefined) : undefined,
+    partnerDecisionVisible: revealHere ? (theirs?.decision as Stage4SelectionDecision | undefined) : undefined,
     ...(myEarlier ? { myEarlierDecision: myEarlier } : {}),
     ...(partnerEarlier ? { partnerEarlierDecision: partnerEarlier } : {}),
   };
@@ -658,6 +668,10 @@ export function buildStage4StateFromView(view: Stage4View): GetStage4StateRespon
   const mySelections = choices.filter(c => c.userId === me);
   const partnerSelections = choices.filter(c => c.userId === partner && c.sharedAt !== null);
   const reveal = view.myShared && view.partnerShared;
+  /** Proposals on which the viewer has shared a stance of their own, current or replaced. */
+  const sharedOn: ReadonlySet<string> = new Set(
+    view.history.filter(c => c.userId === me && c.sharedAt !== null).map(c => c.proposalId),
+  );
   const stances: CardStances = {
     current: choices,
     history: view.history,
@@ -665,7 +679,7 @@ export function buildStage4StateFromView(view: Stage4View): GetStage4StateRespon
     partnerRevising: view.partnerRevising,
   };
   const active = proposals.filter(p => p.status === 'ACTIVE');
-  const cards = active.map(p => buildProposalCard(p, me, partner, stances, rows, reveal));
+  const cards = active.map(p => buildProposalCard(p, me, partner, stances, rows, reveal, sharedOn));
   const unaddressed = buildUnaddressedNeeds(rows, me, partner);
   const agreementDTOs = agreements.map(a => toAgreementDTO(a, me, partner));
   const declined = new Set(view.dispositions.filter(d => d.declinedAt !== null).map(d => d.needId));
@@ -720,12 +734,12 @@ export function buildStage4StateFromView(view: Stage4View): GetStage4StateRespon
       // shared proposal is theirs to undo; the count above is all a viewer learns of those.
       removedProposals: proposals
         .filter(p => p.status === 'REMOVED' && p.createdByUserId === me)
-        .map(p => buildProposalCard(p, me, partner, stances, rows, reveal)),
+        .map(p => buildProposalCard(p, me, partner, stances, rows, reveal, sharedOn)),
       updatedAt: iso(latest(proposals.map(p => p.updatedAt))) ?? new Date(0).toISOString(),
     },
-    coverageAudit: buildCoverageAudit(rows, me, partner, declined, coverageUpdatedAt, reveal),
+    coverageAudit: buildCoverageAudit(rows, me, partner, declined, coverageUpdatedAt, reveal, sharedOn),
     mySelections: mySelections.map(selectionDTO),
-    partnerSelections: reveal ? partnerSelections.map(partnerSelectionDTO) : [],
+    partnerSelections: reveal ? partnerSelections.filter(c => sharedOn.has(c.proposalId)).map(partnerSelectionDTO) : [],
     mySelectionStatus: view.myStatus,
     partnerSelectionStatus: view.partnerStatus,
     outcome: closure
@@ -736,7 +750,7 @@ export function buildStage4StateFromView(view: Stage4View): GetStage4StateRespon
           agreements: agreementDTOs.filter(a => closureItems.agreementIds.includes(a.id)),
           individualCommitments: proposals
             .filter(p => individualIds.has(p.id))
-            .map(p => buildProposalCard(p, me, partner, stances, rows, reveal)),
+            .map(p => buildProposalCard(p, me, partner, stances, rows, reveal, sharedOn)),
           openNeeds: rows
             .filter(r => openIds.has(r.id))
             .map(r => ({

@@ -197,7 +197,7 @@ Detail: [alpha guide, section 8](https://github.com/phyrworks/meet-without-fear/
 | 7 | A push token stays valid for 90 days after registration. Keep 90 days? | yes |
 | 8 | Add a Clerk `session.ended` webhook? | yes, before beta |
 | 9 | Remove the `/realtime` voice WebSocket? No client uses the endpoint. | yes — **decided and implemented** |
-| 10 | Stance visibility is decided per session today. Decide per proposal instead? | yes |
+| 10 | Stance visibility is decided per session today. Decide per proposal instead? | yes — **decided and implemented as the interim** (per proposal, until the Stage 4 rebuild reveals only the overlap) |
 | 11 | Should the alpha set a Sentry DSN? | yes, with Sentry's server-side scrubbing on |
 | 12 | Should the alpha host or proxy write access logs? Text-to-speech requests carry the spoken words in the URL. | no: turn access logs off, or strip query strings |
 
