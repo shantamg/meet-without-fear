@@ -459,9 +459,9 @@ updates arrive only on the next refetch.
   the view changed a read receipt, because their "Seen" line depends on it
   ([`sessions.ts`](../../backend/src/controllers/sessions.ts#L881-L900)). The ping's arrival time tells them roughly
   when.
-- **Not covered, and a decision for you:** Ably presence (the online dot) still enters the presence channel whatever
-  the setting ([`useRealtime.ts`](../../mobile/src/hooks/useRealtime.ts#L565-L570),
-  [token capability](../../backend/src/controllers/auth.ts#L207-L217)). See [section 10](#10-decisions-needed).
+- With activity off, Ably presence (the online dot) only subscribes: the token grants no `presence` capability
+  ([token capability](../../backend/src/controllers/auth.ts#L207-L217)), and the app does not enter the presence channel
+  ([`useRealtime.ts`](../../mobile/src/hooks/useRealtime.ts#L565-L570)). The partner sees "Activity hidden".
 - With activity off, the session state, the session progress and the session list return null for the partner's stage
   start and finish times.
 - Realtime events carry no private content anywhere: a handler refetches the affected query.
@@ -1020,7 +1020,7 @@ npm run test:db -- needs-share.target -t "holds none of Bob"
 
 | # | Question | Options | We recommend |
 |---|---|---|---|
-| 1 | The online dot (Ably presence) ignores "Show activity status: off". Should it? | (a) leave it; (b) grant only `subscribe` on the presence channel when the setting is off, and skip `presence.enter` in the app | (b): the server is the enforcing layer; a token minted before the change keeps the old grant until refreshed |
+| 1 | The online dot (Ably presence) ignores "Show activity status: off". Should it? | (a) leave it; (b) grant only `subscribe` on the presence channel when the setting is off, and skip `presence.enter` in the app | **Decided (b), implemented:** with activity off, the Ably token grants only `subscribe` on presence channels and the app does not enter presence. Changing the setting refreshes this device's token, and the partner is pinged to refetch session state. Session state returns `session.partnerShowsActivity`; the app shows "Activity hidden" separately from offline. Another device of the same user keeps its old token until that token is refreshed |
 | 2 | The server returns the partner's stage start and finish times when their activity is hidden | (a) leave; (b) null them when hidden | **Decided (b), implemented:** session state, session progress and the session list return null for the partner's stage start and finish times when the partner hides activity |
 | 3 | A native crash report is sent by the native SDK, outside our JavaScript hooks, and may carry URLs (invitation links, text-to-speech queries) in its network breadcrumbs | (a) accept; (b) turn native network breadcrumbs off; (c) a native-side scrubber | **Decided (b), implemented on iOS** (`enableNetworkBreadcrumbs: false`). **Android gap:** `@sentry/react-native` 8.28.1 only lets the app turn off connectivity-change breadcrumbs (`enableNetworkEventBreadcrumbs: false`, also set); there is no Android switch for native HTTP request breadcrumbs |
 | 4 | `refinement/finalize` shares the text the client sends. Accept only text the server has seen? | (a) leave (the sharer's own words); (b) require a server-issued fingerprint of the text shown | **Decided, implemented:** finalize accepts only `offerId` and shares the offer's stored suggestion; a request carrying text gets 400. The refinement chat stores each version it proposes as the offer's suggestion. See [the audit of other routes](client-sent-data-audit.md) |

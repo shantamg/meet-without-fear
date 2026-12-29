@@ -7,6 +7,8 @@ interface PartnerInfoDrawerProps {
   visible: boolean;
   name: string;
   isOnline: boolean;
+  /** false: the partner hides their activity; shown differently from offline */
+  showsActivity?: boolean;
   lastSeenAt?: string | null;
   stageDescription: string;
   topic?: string | null;
@@ -45,6 +47,7 @@ export function PartnerInfoDrawer({
   visible,
   name,
   isOnline,
+  showsActivity = true,
   lastSeenAt,
   stageDescription,
   topic,
@@ -53,7 +56,14 @@ export function PartnerInfoDrawer({
   const { palette } = useAppAppearance();
   const styles = makeStyles(palette);
   const lastSeenText = formatTimeAgo(lastSeenAt);
-  const statusText = isOnline ? 'Online now' : lastSeenText ? `Last seen ${lastSeenText}` : 'Not online right now';
+  const showOnline = showsActivity && isOnline;
+  const statusText = !showsActivity
+    ? 'Activity hidden'
+    : isOnline
+      ? 'Online now'
+      : lastSeenText
+        ? `Last seen ${lastSeenText}`
+        : 'Not online right now';
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -70,8 +80,15 @@ export function PartnerInfoDrawer({
             {name}
           </Text>
           <View style={styles.statusRow}>
-            <View style={[styles.statusDot, isOnline && styles.statusDotOnline]} />
-            <Text style={[styles.statusText, isOnline && styles.statusTextOnline]}>{statusText}</Text>
+            <View
+              style={[
+                styles.statusDot,
+                showOnline && styles.statusDotOnline,
+                !showsActivity && styles.statusDotHidden,
+              ]}
+              testID="partner-info-status-dot"
+            />
+            <Text style={[styles.statusText, showOnline && styles.statusTextOnline]}>{statusText}</Text>
           </View>
 
           <View style={styles.section}>
@@ -139,6 +156,11 @@ const makeStyles = (palette: ReturnType<typeof useAppAppearance>['palette']) => 
   },
   statusDotOnline: {
     backgroundColor: palette.success,
+  },
+  statusDotHidden: {
+    backgroundColor: 'transparent',
+    borderWidth: 1.5,
+    borderColor: palette.textMuted,
   },
   statusText: {
     color: palette.textMuted,

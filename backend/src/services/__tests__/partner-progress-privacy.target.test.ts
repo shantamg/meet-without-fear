@@ -69,4 +69,16 @@ describeTarget('partner stage times and hidden activity', () => {
       expect(p.partnerProgress).toEqual(visible[i].partnerProgress);
     });
   });
+
+  it('tells the session state reader whether the partner shows activity', async () => {
+    const ada = { id: ids.adaUser, email: 'ada@e2e.test' };
+    const bob = { id: ids.bobUser, email: 'bob@e2e.test' };
+    const activity = async (viewer: typeof ada) =>
+      (await http(viewer, 'get', '/sessions/' + ids.session + '/state')).body.data.session.partnerShowsActivity;
+    expect((await http(bob, 'patch', '/auth/me/privacy-preferences', { showActivityStatus: false })).status).toBe(200);
+    expect(await activity(ada)).toBe(false);
+    expect(await activity(bob)).toBe(true);
+    expect((await http(bob, 'patch', '/auth/me/privacy-preferences', { showActivityStatus: true })).status).toBe(200);
+    expect(await activity(ada)).toBe(true);
+  });
 });

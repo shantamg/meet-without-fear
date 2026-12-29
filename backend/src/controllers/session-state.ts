@@ -365,6 +365,7 @@ export async function getSessionState(req: Request, res: Response): Promise<void
         lastViewedAt: readState?.lastViewedAt?.toISOString() ?? null,
         partnerLastViewedAt: partnerShowsActivity ? (presence?.lastViewedAt?.toISOString() ?? null) : null,
         partnerLastActiveAt: partnerLastActiveAt?.toISOString() ?? null,
+        partnerShowsActivity,
         lastSeenChatItemId: lastSeenMessageIdOf(readState),
         sourceInnerThoughts: linkedReflection
           ? {

@@ -37,6 +37,8 @@ import {
   reconnectAbly,
   getAblyConnectionState,
   refreshAblyToken,
+  registerAblyPresence,
+  type TrackedPresence,
 } from '../lib/ably';
 import { realtimePayloadAddressee } from '../utils/realtimePrivacy';
 
@@ -277,6 +279,7 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
   // Typing has its own channel: the session channel is subscribe-only for clients (work-k5fk.32 S8).
   const typingChannelRef = useRef<AblyRealtimeChannel | null>(null);
   const presenceChannelRef = useRef<AblyRealtimeChannel | null>(null);
+  const trackedPresenceRef = useRef<TrackedPresence | null>(null);
   const connectionListenerRef = useRef<((stateChange: Ably.ConnectionStateChange) => void) | null>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTypingRef = useRef<boolean>(false);
@@ -567,7 +570,11 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
           const presenceChannelName = REALTIME_CHANNELS.presence(sessionId);
           const presenceChannel = ably.channels.get(presenceChannelName);
           presenceChannelRef.current = presenceChannel;
-          await presenceChannel.presence.enter({ name: user.name });
+          // Decision 1: with activity hidden, only subscribe to the partner's presence.
+          trackedPresenceRef.current?.unregister();
+          const tracked = registerAblyPresence(presenceChannel, () => user.name);
+          trackedPresenceRef.current = tracked;
+          await tracked.enter();
           if (isCleanedUp) {
             console.log('[Realtime] Cleanup called after presence enter, aborting setup');
             return;
@@ -701,9 +708,13 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
       if (presenceChannelRef.current) {
         try {
           presenceChannelRef.current.presence.unsubscribe();
-          presenceChannelRef.current.presence.leave().catch((err) => {
-            console.warn('[Realtime] Error leaving presence:', err);
-          });
+          const tracked = trackedPresenceRef.current;
+          if (tracked) {
+            tracked.leave().catch((err) => {
+              console.warn('[Realtime] Error leaving presence:', err);
+            });
+            tracked.unregister();
+          }
         } catch (err) {
           console.warn('[Realtime] Error during presence cleanup:', err);
         }
@@ -714,6 +725,7 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
       userListenerRef.current = null;
       typingChannelRef.current = null;
       presenceChannelRef.current = null;
+      trackedPresenceRef.current = null;
 
       // Clear typing timeout
       if (typingTimeoutRef.current) {
@@ -745,7 +757,7 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
         if (presenceChannelRef.current && enablePresence && user?.id) {
           console.log('[Realtime] App active - re-entering presence');
           try {
-            await presenceChannelRef.current.presence.enter({ name: user.name });
+            await trackedPresenceRef.current?.enter();
           } catch (err) {
             console.warn('[Realtime] Failed to re-enter presence:', err);
           }
@@ -761,7 +773,7 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
         // App went to background - leave presence so partner sees offline immediately
         if (presenceChannelRef.current && enablePresence) {
           console.log('[Realtime] App background - leaving presence');
-          presenceChannelRef.current.presence.leave().catch((err) => {
+          trackedPresenceRef.current?.leave().catch((err) => {
             console.warn('[Realtime] Failed to leave presence:', err);
           });
         }
@@ -820,7 +832,7 @@ export function useRealtime(config: RealtimeConfig): RealtimeState & RealtimeAct
     console.log('[Realtime] Disconnect requested (clearing local state)');
 
     if (presenceChannelRef.current && enablePresence) {
-      presenceChannelRef.current.presence.leave().catch((err) => {
+      trackedPresenceRef.current?.leave().catch((err) => {
         console.warn('[Realtime] Error leaving presence:', err);
       });
     }
@@ -963,6 +975,12 @@ export function useUserSessionUpdates(
           });
         }
         return; // Don't refetch queries for memory suggestions
+      }
+
+      // Decision 1: the partner changed "Show activity status".
+      const privacyChange = _data as { sessionId?: string; kind?: string };
+      if (eventName === 'session.updated' && privacyChange.kind === 'activity_visibility' && privacyChange.sessionId) {
+        void queryClient.invalidateQueries({ queryKey: sessionKeys.state(privacyChange.sessionId) });
       }
 
       if (optionsRef.current?.disableRefetch) {

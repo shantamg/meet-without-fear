@@ -188,7 +188,7 @@ Detail: [alpha guide, section 8](https://github.com/phyrworks/meet-without-fear/
 
 | # | Question | Recommendation |
 |---|---|---|
-| 1 | Should the online dot respect "Show activity status: off"? The dot ignores the setting today. | yes: grant only `subscribe` on presence when the setting is off |
+| 1 | Should the online dot respect "Show activity status: off"? The dot ignores the setting today. | yes: grant only `subscribe` on presence when the setting is off — **decided and implemented** |
 | 2 | Should the API return a partner's stage start and finish times when the partner hides activity? The API returns them today. | no: return null — **decided and implemented** |
 | 3 | Native crash reports bypass the JavaScript scrubber and may carry URLs in network breadcrumbs. Keep those breadcrumbs? | no: turn native network breadcrumbs off — **decided and implemented on iOS; Android has no equivalent switch for HTTP requests** |
 | 4 | `refinement/finalize` shares whatever text the client sends. Restrict the route to text the server has already seen? | yes, before beta — **decided and implemented: finalize takes only `offerId` and shares the stored suggestion** |

@@ -131,6 +131,8 @@ export interface UpdatePrivacyPreferencesResponse {
 // ============================================================================
 
 export interface AblyTokenResponse {
+  /** Whether the caller shows their activity; false: the token grants only subscribe on presence channels. */
+  showActivityStatus?: boolean;
   /** E2E servers without an Ably key: realtime is off and the client must not connect (no token is given). */
   realtimeDisabled?: boolean;
   /** The actual token (JWT string) - preferred, avoids extra round-trip */

@@ -29,6 +29,8 @@ export interface SessionChatHeaderProps {
   partnerName?: string | null;
   /** Whether the partner is currently online */
   partnerOnline?: boolean;
+  /** false: the partner hides their activity; shown differently from offline */
+  partnerShowsActivity?: boolean;
   /** Whether the partner is currently typing (ignored - no typing indicator in header) */
   partnerTyping?: boolean;
   /** Connection status to the server */
@@ -69,9 +71,11 @@ export interface SessionChatHeaderProps {
  */
 function StatusDot({
   isOnline,
+  hidden = false,
   size = 8,
 }: {
   isOnline: boolean;
+  hidden?: boolean;
   size?: number;
 }) {
   const { palette } = useAppAppearance();
@@ -81,8 +85,10 @@ function StatusDot({
         width: size,
         height: size,
         borderRadius: size / 2,
-        backgroundColor: isOnline ? palette.success : palette.textFaint,
+        backgroundColor: hidden ? 'transparent' : isOnline ? palette.success : palette.textFaint,
+        ...(hidden ? { borderWidth: 1.5, borderColor: palette.textMuted } : {}),
       }}
+      {...(hidden ? { accessible: true, accessibilityLabel: 'Activity hidden' } : {})}
       testID="status-dot"
     />
   );
@@ -95,6 +101,7 @@ function StatusDot({
 export function SessionChatHeader({
   partnerName,
   partnerOnline = false,
+  partnerShowsActivity = true,
   partnerTyping: _partnerTyping = false, // Ignored - no typing indicator in header
   connectionStatus = ConnectionStatus.CONNECTED,
   briefStatus,
@@ -115,12 +122,16 @@ export function SessionChatHeader({
   // If no partner (AI mode), always show as "online"
   const isOnline = !partnerName
     ? true
-    : connectionStatus === ConnectionStatus.CONNECTED && partnerOnline;
+    : connectionStatus === ConnectionStatus.CONNECTED && partnerOnline && partnerShowsActivity;
+  const activityHidden = !!partnerName && !partnerShowsActivity;
 
   // Get the online/offline text
   const getOnlineText = (): string => {
     if (!partnerName) {
       return 'online'; // AI is always online
+    }
+    if (activityHidden) {
+      return 'Activity hidden';
     }
     return isOnline ? 'online' : 'offline';
   };
@@ -134,7 +145,7 @@ export function SessionChatHeader({
   const centerContent = (
     <View style={styles.centerSection}>
       <View style={styles.nameRow}>
-        {!hideOnlineStatus && headerTopic && <StatusDot isOnline={isOnline} />}
+        {!hideOnlineStatus && headerTopic && <StatusDot isOnline={isOnline} hidden={activityHidden} />}
         <Text
           style={styles.partnerName}
           numberOfLines={1}
@@ -154,7 +165,7 @@ export function SessionChatHeader({
         </Text>
       ) : !hideOnlineStatus ? (
         <View style={styles.statusRow}>
-          <StatusDot isOnline={isOnline} />
+          <StatusDot isOnline={isOnline} hidden={activityHidden} />
           <Text
             style={[styles.onlineText, isOnline && styles.onlineTextActive]}
             testID={`${testID}-online-status`}

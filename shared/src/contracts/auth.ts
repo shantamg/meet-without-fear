@@ -92,6 +92,7 @@ export const ablyTokenResponseSchema = z.object({
       clientId: z.string(),
     })
     .optional(),
+  showActivityStatus: z.boolean().optional(),
   // Legacy: tokenRequest for backwards compatibility
   tokenRequest: z
     .object({

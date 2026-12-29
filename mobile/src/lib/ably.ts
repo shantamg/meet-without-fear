@@ -12,6 +12,7 @@
  */
 
 import Ably from 'ably';
+import { AppState } from 'react-native';
 import { get, getAuthToken, isE2EAuthMode } from './api';
 
 // ============================================================================
@@ -19,6 +20,7 @@ import { get, getAuthToken, isE2EAuthMode } from './api';
 // ============================================================================
 
 interface AblyTokenResponse {
+  showActivityStatus?: boolean;
   /** E2E servers without an Ably key: realtime is off, no token is given (shared/src/dto/auth.ts) */
   realtimeDisabled?: boolean;
   /** The actual token (JWT string) - preferred, avoids extra round-trip */
@@ -76,7 +78,89 @@ export function tokenFromAblyTokenResponse(response: AblyTokenResponse): Ably.To
  */
 async function fetchAblyToken(): Promise<Ably.TokenDetails | Ably.TokenRequest> {
   console.log('[AblySingleton] Fetching token...');
-  return tokenFromAblyTokenResponse(await get<AblyTokenResponse>('/auth/ably-token'));
+  const response = await get<AblyTokenResponse>('/auth/ably-token');
+  const token = tokenFromAblyTokenResponse(response);
+  activityVisible = response.showActivityStatus !== false;
+  if (!activityVisible) {
+    await Promise.all([...trackedPresences].map(p => p.leave().catch(() => undefined)));
+  }
+  return token;
+}
+
+// ============================================================================
+// Activity visibility (decision 1)
+// ============================================================================
+
+let activityVisible = true;
+
+export interface TrackedPresence {
+  enter(): Promise<void>;
+  leave(): Promise<void>;
+  unregister(): void;
+}
+
+type PresenceEntry = TrackedPresence & { resume(): Promise<void> };
+const trackedPresences = new Set<PresenceEntry>();
+
+/**
+ * Track one session's presence. Enter and leave run in order; entering does nothing while the user hides their
+ * activity, and leaving does nothing unless this registration entered.
+ */
+export function registerAblyPresence(
+  channel: Ably.RealtimeChannel,
+  userName: () => string | null | undefined
+): TrackedPresence {
+  let entered = false;
+  let stopped = false;
+  let queue: Promise<void> = Promise.resolve();
+  const enqueue = (fn: () => Promise<void>): Promise<void> => {
+    const next = queue.then(fn, fn);
+    queue = next.catch(() => undefined);
+    return next;
+  };
+  const entry: PresenceEntry = {
+    enter: () =>
+      enqueue(async () => {
+        if (stopped || !activityVisible) return;
+        entered = true;
+        await channel.presence.enter({ name: userName() });
+      }),
+    leave: () =>
+      enqueue(async () => {
+        if (!entered) return;
+        entered = false;
+        await channel.presence.leave();
+      }),
+    resume: () => (AppState.currentState === 'background' ? Promise.resolve() : entry.enter()),
+    unregister: () => {
+      stopped = true;
+      trackedPresences.delete(entry);
+    },
+  };
+  trackedPresences.add(entry);
+  return entry;
+}
+
+/** Apply a saved change of "Show activity status": leave or enter presence, and fetch a token with matching grants. */
+let activityChange: Promise<void> = Promise.resolve();
+export function applyActivityVisibility(visible: boolean): Promise<void> {
+  const run = async () => {
+    if (!visible) {
+      activityVisible = false;
+      // Leave while the current token still grants presence, then replace that token.
+      await Promise.all([...trackedPresences].map(p => p.leave().catch(() => undefined)));
+      await refreshAblyToken();
+      return;
+    }
+    await refreshAblyToken();
+    // No client exists: the next connection fetches a token with the new setting.
+    if (!ablyClient) activityVisible = true;
+    if (activityVisible) {
+      await Promise.all([...trackedPresences].map(p => p.resume().catch(() => undefined)));
+    }
+  };
+  activityChange = activityChange.then(run, run);
+  return activityChange;
 }
 
 // ============================================================================
@@ -278,6 +362,8 @@ export async function reconnectAbly(): Promise<void> {
  */
 export function disconnectAbly(): void {
   console.log('[AblySingleton] Disconnecting...');
+  trackedPresences.clear();
+  activityVisible = true;
 
   if (ablyClient) {
     try {

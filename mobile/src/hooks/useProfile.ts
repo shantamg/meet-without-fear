@@ -12,6 +12,7 @@ import {
   UseMutationOptions,
 } from '@tanstack/react-query';
 import { get, post, patch, del, ApiClientError } from '../lib/api';
+import { applyActivityVisibility } from '../lib/ably';
 import {
   GetMeResponse,
   UpdateProfileRequest,
@@ -130,10 +131,19 @@ export function useUpdatePrivacyPreferences(
 
   return useMutation({
     mutationFn: async (request: UpdatePrivacyPreferencesRequest) => {
-      return patch<UpdatePrivacyPreferencesResponse, UpdatePrivacyPreferencesRequest>(
+      const response = await patch<UpdatePrivacyPreferencesResponse, UpdatePrivacyPreferencesRequest>(
         '/auth/me/privacy-preferences',
         request
       );
+      if (request.showActivityStatus !== undefined) {
+        try {
+          await applyActivityVisibility(response.preferences.showActivityStatus);
+        } catch (err) {
+          // The setting is saved. The realtime client gets its new grants on the next token refresh.
+          console.warn('[Privacy] Could not refresh realtime access:', err);
+        }
+      }
+      return response;
     },
     onSuccess: (data) => {
       queryClient.setQueryData<GetPrivacyPreferencesResponse>(

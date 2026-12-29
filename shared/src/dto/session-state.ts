@@ -47,6 +47,8 @@ export interface SessionStateResponse {
     partnerLastViewedAt: string | null;
     // When the other person last actively did something in this session
     partnerLastActiveAt: string | null;
+    // Whether the partner shows their activity. false: show "Activity hidden", not offline.
+    partnerShowsActivity?: boolean;
     // ID of last chat item seen (for "new messages" line placement)
     lastSeenChatItemId: string | null;
     // Originating Inner Thoughts session, when this partner session was started from one.
