@@ -644,6 +644,15 @@ export async function acceptInvitation(req: Request, res: Response): Promise<voi
       return;
     }
 
+    // This invitation is still PENDING, but another acceptance already joined someone to the session.
+    if (
+      ['ACTIVE', 'RESOLVED'].includes(invitation.sessionStatus) &&
+      invitation.messageConfirmedAt &&
+      invitation.topicFrameConfirmed
+    ) {
+      errorResponse(res, 'CONFLICT', 'This session has already been joined', 409);
+      return;
+    }
     if (invitation.sessionStatus !== 'INVITED' || !invitation.messageConfirmedAt || !invitation.topicFrameConfirmed) {
       errorResponse(res, 'VALIDATION_ERROR', 'Invitation is not ready to accept', 400);
       return;
@@ -764,6 +773,11 @@ export async function acceptInvitation(req: Request, res: Response): Promise<voi
       const now = await peekInvitation(req.params.id).catch(() => null);
       if (now?.status === 'EXPIRED') {
         errorResponse(res, 'EXPIRED', 'Invitation has expired', 410);
+        return;
+      }
+      // Another accept of the same invitation committed between this request's peek and its transaction.
+      if (now && !isClaimNotice(now) && now.status === 'ACCEPTED') {
+        errorResponse(res, 'CONFLICT', 'Invitation has already been accepted', 409);
         return;
       }
     }

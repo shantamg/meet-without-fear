@@ -661,7 +661,7 @@ A removed route now answers 404.
 | Error statuses | — | 413 / 415 from the body parser; constraint violations 400 (check, not null) or 409 (unique, foreign key) with `details.constraint` ([`errors.ts`](../../backend/src/middleware/errors.ts#L132-L133)) |
 | First sign-in | — | 403 `EMAIL_NOT_VERIFIED`, 403 `EMAIL_NOT_ACCEPTED`, 409 `ACCOUNT_LINK_CONFLICT` ([`errors.ts`](../../backend/src/middleware/errors.ts#L44-L66)) |
 | `GET /invitations/:id` | `name` for anyone | `name` only for the inviter; new `addressed`, `claimedByYou`; 403 once someone else claimed it |
-| Invitation accept, decline, acknowledge | any non-inviter | 403 for anyone but the claimer; 409 if the pair already has a live session or the session is full |
+| Invitation accept, decline, acknowledge | any non-inviter | 403 for anyone but the claimer; 409 if the pair already has a live session or the session is full; 409 when another accept already took the invitation or joined the session |
 | Reconciler routes | 404 for non-members | 404 if the session does not exist, 403 if you are not in it |
 | `POST /reconciler/run`, `GET /reconciler/status` | both directions' analysis | flags only |
 | `GET /empathy/status` | `analyzing`, `myReconcilerResult` | `analyzing` always `false`; `myReconcilerResult` always `null` |
@@ -1019,7 +1019,7 @@ npm run test:db -- needs-share.target -t "holds none of Bob"
 | 2 | The server returns the partner's stage start and finish times when their activity is hidden | (a) leave; (b) null them when hidden | (b) |
 | 3 | A native crash report is sent by the native SDK, outside our JavaScript hooks, and may carry URLs (invitation links, text-to-speech queries) in its network breadcrumbs | (a) accept; (b) turn native network breadcrumbs off; (c) a native-side scrubber | (b) |
 | 4 | `refinement/finalize` shares the text the client sends. Accept only text the server has seen? | (a) leave (the sharer's own words); (b) require a server-issued fingerprint of the text shown | (b) before beta |
-| 5 | Two invitation accepts at the same moment: one gets 400 "not ready" | (a) leave; (b) answer 409 | (b): it is a conflict |
+| 5 | Two invitation accepts at the same moment: one gets 400 "not ready" | (a) leave; (b) answer 409 | **Decided (b), implemented:** the losing concurrent accept gets 409 `CONFLICT`, both for the same invitation and for another invitation to a session already joined. An invitation not yet ready still gets 400 |
 | 6 | Quote the topic frame to the AI as the inviter's text? | (a) leave it unlabeled; (b) quote it as partner text for the invitee's AI | (b): it is the inviter's words |
 | 7 | Push tokens are used for 90 days after the last registration | 30, 90 or 180 days | 90 |
 | 8 | Add a Clerk `session.ended` webhook? | (a) no, rely on the 5-minute check (60 minutes when Clerk is unreachable); (b) yes ([what it needs](#sign-out-and-devices)) | (b) before beta; implemented |
