@@ -168,7 +168,9 @@ status: living
 - Winston structured logger (`backend/src/lib/logger.ts`) with JSON output in production, pretty-print in development
 - Automatic request context injection: turnId, sessionId, userId, requestId
 - Sentry transport: error-level logs forwarded to Sentry via custom SentryTransport
-- Backend Sentry: initialized in `backend/src/server.ts` (`tracesSampleRate: 1.0`, enabled only with `SENTRY_DSN`)
+- Backend Sentry: initialized in `backend/src/server.ts` (enabled only with `SENTRY_DSN`)
+  - `tracesSampler` (`backend/src/lib/sentry-sampling.ts`): every request is traced (rate 1.0, or the caller's own
+    sampling decision) except the health checks `/health`, `/api/health` and `/api/v1/health`, which make no transaction
   - The SDK attaches the incoming request (URL, headers, cookies, body, client ip) to error events, and the URL, client
     ip, user agent and every header to each request's spans. `beforeSend` and `beforeSendTransaction`
     (`backend/src/lib/sentry-scrub.ts`) rebuild every event from an allow-list: `request` keeps its method and URL only;
@@ -179,6 +181,9 @@ status: living
     invitation, at any depth, is replaced too (shared `redactInvitationRefsDeep`); ip addresses in text are replaced;
     stack frames keep no local variables. The logger's Sentry transport uses the same client,
     so the same hooks.
+  - The hooks never throw: if the scrub fails, a minimal event (ids, error class, stack locations, no free text) tagged
+    `scrub_failed` is sent instead (shared `minimalSentryEvent`; mobile's hooks do the same and drop a breadcrumb).
+    `sdkProcessingMetadata`, which holds the live SDK scopes and client and is not sent, is passed on by reference.
   - The request log (`app.ts`) and the error log write `logPath(req.path)`: no query, no invitation id, no topic tag.
 - Mobile Sentry: initialized in `mobile/app/_layout.tsx`
   - `sendDefaultPii: false` — prevents automatic PII capture

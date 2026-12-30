@@ -1,12 +1,14 @@
 import 'dotenv/config';
 import * as Sentry from '@sentry/node';
 
+import { sentryTracesSampler } from './lib/sentry-sampling';
 import { sentryScrubHooks } from './lib/sentry-scrub';
 
 Sentry.init({
   dsn: process.env.SENTRY_DSN ?? '',
   environment: process.env.NODE_ENV ?? 'development',
-  tracesSampleRate: 1.0,
+  // Every request except health checks (lib/sentry-sampling.ts).
+  tracesSampler: sentryTracesSampler,
   enabled: !!process.env.SENTRY_DSN,
   // The SDK attaches the whole incoming request to error events and the URL, client ip, user agent and headers to
   // every span; the hooks rebuild each event and transaction from an allow-list (lib/sentry-scrub.ts; AR1-10, AR2-1).
