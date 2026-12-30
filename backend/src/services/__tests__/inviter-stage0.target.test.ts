@@ -10,7 +10,8 @@
  * The partner can accept before the inviter's app ever confirms (topic-frame
  * confirm makes the link acceptable; the share modal that calls confirm is
  * not re-shown once the partner accepted): accepting reaches the inviter's
- * invitation_sent, so they still leave stage 0, and a later confirm is a no-op.
+ * invitation_sent, so they still leave stage 0. A later confirm writes the AI's follow-up,
+ * once: the accept could not (it runs as the invitee).
  * Requires: npx tsx src/testing/golden/cli.ts build CREATED
  */
 
@@ -114,8 +115,13 @@ describeTarget('Inviter stage while crafting the invitation (work-qmgc)', () => 
     return { sessionId, invitationId, inviter };
   };
 
-  /** After the partner accepted, Ada never having confirmed: past stage 0, and confirm is a no-op. */
-  const expectInviterPastStage0 = async (sessionId: string, invitationId: string, inviter: string) => {
+  /** After the partner accepted, Ada never having confirmed: past stage 0, and confirm brings the AI's follow-up, once. */
+  const expectInviterPastStage0 = async (
+    sessionId: string,
+    invitationId: string,
+    inviter: string,
+    partnerName: string,
+  ) => {
     const milestones = () =>
       run.sql<{ key: string; reached_at: Date }>(
         `SELECT milestone_key AS key, reached_at FROM participant_milestone WHERE session_id = $1 AND user_id = $2 ORDER BY milestone_key`,
@@ -138,21 +144,49 @@ describeTarget('Inviter stage while crafting the invitation (work-qmgc)', () => 
         ?.stage,
     ).toBe(0);
 
-    // The share modal's confirm, late: short-circuits — same milestones, no new message.
-    const count = async () =>
+    // The share modal's confirm, late: same milestones, and the AI's follow-up the inviter has not had yet.
+    const aiSince = async () =>
       (
         await run.sql<{ n: number }>(
           `SELECT count(*)::int AS n FROM message m JOIN conversation c ON c.id = m.conversation_id
-           WHERE c.session_id = $1 AND c.user_id = $2`,
-          [sessionId, inviter],
+           WHERE c.session_id = $1 AND c.user_id = $2 AND m.role = 'AI' AND m.created_at >= $3`,
+          [sessionId, inviter, accepted_at],
         )
       )[0].n;
-    const messagesBefore = await count();
-    const confirm = await http(ada, 'post', `/sessions/${sessionId}/invitation/confirm`);
-    expect(confirm.status).toBe(200);
-    expect(confirm.body.data.confirmed).toBe(true);
+    expect(await aiSince()).toBe(0);
+    const ai = await import('../ai');
+    const real = ai.getOrchestratedResponse;
+    const orchestrated = jest.spyOn(ai, 'getOrchestratedResponse');
+    // The model answers with nothing (seen live): the inviter still gets a line they can read.
+    orchestrated.mockImplementation(async (...args) => ({ ...(await real(...args)), response: ' ' }));
+    // Two at once (the share sheet closing while the app asks on its own): one follow-up.
+    const confirms = await Promise.all([
+      http(ada, 'post', `/sessions/${sessionId}/invitation/confirm`),
+      http(ada, 'post', `/sessions/${sessionId}/invitation/confirm`),
+    ]);
+    for (const confirm of confirms) {
+      expect(confirm.status).toBe(200);
+      expect(confirm.body.data.confirmed).toBe(true);
+      // The session is ACTIVE: the client must not be told it only just became INVITED.
+      expect(confirm.body.data.advancedToStage).toBeUndefined();
+    }
+    for (let i = 0; i < 200 && (await aiSince()) < 1; i++) await new Promise(r => setTimeout(r, 25));
+    await new Promise(r => setTimeout(r, 250)); // a second writer, if there were one, has landed by now
+    expect(await aiSince()).toBe(1);
+    expect(orchestrated.mock.calls[0][1]).toMatchObject({ stage: 1, partnerName, partnerStatus: 'in_progress' });
+    const page = await http(ada, 'get', `/sessions/${sessionId}/messages`);
+    const last = page.body.data.messages[page.body.data.messages.length - 1];
+    expect(last).toMatchObject({ role: 'AI', stage: 1 });
+    expect(last.content).toContain(`${partnerName} has joined`);
     expect(await milestones()).toEqual(reached);
-    expect(await count()).toBe(messagesBefore);
+
+    // Once they have it, a confirm writes nothing and asks the model nothing.
+    orchestrated.mockClear();
+    expect((await http(ada, 'post', `/sessions/${sessionId}/invitation/confirm`)).status).toBe(200);
+    await new Promise(r => setTimeout(r, 250));
+    expect(orchestrated).not.toHaveBeenCalled();
+    expect(await aiSince()).toBe(1);
+    orchestrated.mockRestore();
     expect((await http(ada, 'get', `/sessions/${sessionId}/state`)).body.data.session.currentStage).toBe(1);
   };
 
@@ -160,7 +194,7 @@ describeTarget('Inviter stage while crafting the invitation (work-qmgc)', () => 
     const { sessionId, invitationId, inviter } = await craftedButUnconfirmed('Carol');
     const carol = { id: randomUuidV7(), email: `carol-qmgc-${process.pid}@e2e.test` };
     expect((await http(carol, 'post', `/invitations/${invitationId}/accept`)).status).toBe(200);
-    await expectInviterPastStage0(sessionId, invitationId, inviter);
+    await expectInviterPastStage0(sessionId, invitationId, inviter, 'Carol');
   });
 
   it('the E2E auto-accept on the partner’s first /state read does the same', async () => {
@@ -170,6 +204,6 @@ describeTarget('Inviter stage while crafting the invitation (work-qmgc)', () => 
     expect(await run.sql(`SELECT status::text AS status FROM invitation WHERE id = $1`, [invitationId])).toEqual([
       { status: 'ACCEPTED' },
     ]);
-    await expectInviterPastStage0(sessionId, invitationId, inviter);
+    await expectInviterPastStage0(sessionId, invitationId, inviter, 'Dan');
   });
 });

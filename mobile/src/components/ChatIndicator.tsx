@@ -70,6 +70,8 @@ interface ChatIndicatorProps {
     isFromMe?: boolean;
     /** Partner's display name (for "Context from {name}" text) */
     partnerName?: string;
+    /** Whether the invitation has been accepted (so it was certainly sent) */
+    isAccepted?: boolean;
     /** Stage name for stage-chapter indicators */
     stageName?: string;
     /** Stage accent color for stage-chapter bar background */
@@ -128,9 +130,11 @@ export function ChatIndicator({
   const getIndicatorText = (): string => {
     switch (type) {
       case 'invitation-sent':
-        return 'Invitation Ready';
+        return metadata?.isAccepted ? 'Invitation Sent' : 'Invitation Ready';
       case 'invitation-accepted':
-        return 'Accepted Invitation';
+        return metadata?.isFromMe === false
+          ? `${metadata.partnerName || 'Your partner'} accepted your invitation`
+          : 'Accepted Invitation';
       case 'session-start':
         return 'Session Started';
       case 'feel-heard':

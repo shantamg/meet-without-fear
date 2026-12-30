@@ -19,18 +19,11 @@ import { prisma } from '../lib/prisma';
 import {
   DEFAULT_PRIVACY_PREFERENCES,
   ErrorCode,
-  MessageRole,
-  Stage,
   parseMessageId,
   type MarkSharedContextViewedResponse,
 } from '@meet-without-fear/shared';
 import { markSharedContextViewed } from '../services/shared-context-view';
-import {
-  notifyPartner,
-  publishSessionEvent,
-  publishMessageAIResponse,
-  publishMessageError,
-} from '../services/realtime';
+import { notifyPartner, publishSessionEvent } from '../services/realtime';
 import { successResponse, errorResponse } from '../utils/response';
 import { getPartnerUserId, isSessionCreator, departedParticipantUsers } from '../utils/session';
 import { getCoParticipants, getPartnerParticipant, seatOf, type Seat } from '../services/participant-resolver';
@@ -42,14 +35,10 @@ import {
   unreachedStageMilestones,
   witnessStartedAt,
 } from '../services/stage-shim';
+import { writeInvitationFollowUp } from '../services/invitation-follow-up';
 import { reachMilestone } from '../services/milestone-writer';
 import { displayStatus, isSessionPaused } from '../services/session-status';
-import { createFacilitatorMessage, lastSeenMessageIdOf, listConversationMessages } from '../services/message-store';
-import { getOrchestratedResponse, type FullAIContext } from '../services/ai';
-import { toModelTurns } from '../services/model-history';
-import { embedSessionContent } from '../services/embedding';
-import { updateSessionSummary, getSessionSummary } from '../services/conversation-summarizer';
-import { updateContext } from '../lib/request-context';
+import { lastSeenMessageIdOf } from '../services/message-store';
 import { invitationClaimantFor } from '../services/invitation-peek';
 import { deliverAddressedInvitation, markSessionInvited } from '../services/invitation-delivery';
 
@@ -572,7 +561,16 @@ export async function confirmInvitationMessage(req: Request, res: Response): Pro
     // not enough: confirmTopicFrame sets it eagerly so the partner can accept
     // the link before the inviter closes the share modal.
     const milestones = (await loadMilestones([participant])).get(participant) ?? [];
-    if (invitation.messageConfirmedAt && milestones.some(m => m.key === 'invitation_sent')) {
+    const alreadySent = milestones.find(m => m.key === 'invitation_sent');
+    const followUp = {
+      sessionId,
+      inviter: user,
+      conversationId: participant.mainConversationId,
+      invitationId: invitation.id,
+      partnerJoined: invitation.status === 'ACCEPTED',
+      topicFrame: session.topicFrameConfirmedAt ? session.topicFrame : null,
+    };
+    if (invitation.messageConfirmedAt && alreadySent) {
       successResponse(res, {
         confirmed: true,
         invitation: {
@@ -582,6 +580,8 @@ export async function confirmInvitationMessage(req: Request, res: Response): Pro
           topicFrame: session.topicFrame ?? null,
         },
       });
+      // The accept may have recorded invitation_sent first, without the AI's follow-up.
+      void writeInvitationFollowUp({ ...followUp, sentAt: alreadySent.reachedAt });
       return;
     }
 
@@ -607,52 +607,6 @@ export async function confirmInvitationMessage(req: Request, res: Response): Pro
     await reachMilestone(participant, 'compact_signed', now);
     await reachMilestone(participant, 'invitation_sent', now);
 
-    // Proactive transition message from the AI, from this participant's own
-    // conversation (summary-aware: only messages after the summary boundary).
-    const existingSummary = await getSessionSummary(sessionId, user.id);
-    const summaryBoundary = existingSummary?.summary.newestMessageAt;
-    const historyLimit = summaryBoundary ? 30 : 20;
-    const conversationId = participant.mainConversationId;
-    const historyDesc = conversationId
-      ? await listConversationMessages({
-          conversationId,
-          limit: historyLimit - 1,
-          order: 'desc',
-          newerThan: summaryBoundary,
-        })
-      : [];
-    const history = historyDesc.slice().reverse();
-
-    // Get partner name for context
-    // The inviter's own name for the invitee (work-k5fk.38 H1: read through app.invitee_names_i_sent)
-    const partnerName =
-      (await inviteeNamesISent({ sessionIds: [sessionId] })).find(r => r.invitationId === invitation.id)?.inviteeName ||
-      undefined;
-
-    // Generate turnId for this user action - used for cost attribution
-    // Includes userId to differentiate between users in the same session
-    const turnId = `${sessionId}-${user.id}-invitation-confirm`;
-    // Update request context so all downstream code can access this turnId
-    updateContext({ turnId, sessionId, userId: user.id, seated: true });
-
-    // Build AI context for transition
-    const aiContext: FullAIContext = {
-      sessionId,
-      userId: user.id,
-      turnId,
-      userName: user.name || 'there',
-      partnerName,
-      stage: 1,
-      turnCount: 0, // Starting fresh in Stage 1
-      emotionalIntensity: 5,
-      sessionDurationMinutes: 0,
-      isFirstTurnInSession: false,
-      isInvitationPhase: false,
-      isStageTransition: true,
-      previousStage: 0,
-      topicFrame: session.topicFrameConfirmedAt ? session.topicFrame : undefined,
-    };
-
     // Notify session that invitation was confirmed
     await publishSessionEvent(sessionId, 'invitation.confirmed', {
       confirmedBy: user.id,
@@ -673,49 +627,7 @@ export async function confirmInvitationMessage(req: Request, res: Response): Pro
       advancedToStage: 1,
     });
 
-    // Generate transition message in background (fire-and-forget)
-    (async () => {
-      try {
-        const historyWithTrigger = [
-          // AI-3: a partner's delivered item is quoted, in the user role (model-history.ts)
-          ...toModelTurns(history, user.id),
-          { role: 'user' as const, content: '[I just sent the invitation and am ready to continue.]' },
-        ];
-
-        const orchestratorResult = await getOrchestratedResponse(historyWithTrigger, aiContext);
-        if (!conversationId) throw new Error(`Participant (${sessionId}, ${user.id}) has no MAIN conversation`);
-
-        const aiMessage = await createFacilitatorMessage({
-          conversationId,
-          content: orchestratorResult.response,
-        });
-
-        logger.info('[confirmInvitationMessage] Generated transition message:', aiMessage.id);
-
-        // Deliver via Ably so the mobile client picks it up
-        await publishMessageAIResponse(sessionId, user.id, {
-          id: aiMessage.id,
-          seq: aiMessage.seq,
-          sessionId,
-          senderId: null,
-          role: MessageRole.AI,
-          content: aiMessage.content,
-          stage: Stage.WITNESS,
-          timestamp: aiMessage.createdAt.toISOString(),
-        });
-
-        // Summarize and embed (non-blocking)
-        updateSessionSummary(sessionId, user.id, turnId)
-          .then(() => embedSessionContent(sessionId, user.id, turnId))
-          .catch((err: unknown) => logger.warn('[confirmInvitationMessage] Failed to update summary/embedding:', err));
-      } catch (err) {
-        logger.error('[confirmInvitationMessage] Failed to generate transition message:', err);
-        // Notify client of the error so they can retry
-        await publishMessageError(sessionId, user.id, '', 'Failed to generate transition message', true).catch(
-          () => {},
-        );
-      }
-    })();
+    void writeInvitationFollowUp({ ...followUp, sentAt: now });
   } catch (error) {
     logger.error('[confirmInvitationMessage] Error:', error);
     errorResponse(res, ErrorCode.INTERNAL_ERROR, 'Failed to confirm invitation message', 500);

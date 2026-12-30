@@ -60,6 +60,8 @@ export interface OrchestratorContext {
   emotionalIntensity: number;
   sessionDurationMinutes?: number;
   isFirstTurnInSession?: boolean;
+  /** Whether the partner has joined yet (transition messages) */
+  partnerStatus?: 'not_joined' | 'in_progress' | 'completed';
   /** Whether we're in the invitation crafting phase (stage 0, before partner joins) */
   isInvitationPhase?: boolean;
   /** Whether this is the first turn after advancing to a new stage (stage transition intro) */
@@ -364,6 +366,7 @@ export async function orchestrateResponse(context: OrchestratorContext): Promise
     {
       userName: context.userName,
       partnerName: context.partnerName,
+      partnerStatus: context.partnerStatus,
       turnCount: context.turnCount,
       emotionalIntensity: context.emotionalIntensity,
       contextBundle,

@@ -79,6 +79,7 @@ import type { ChatListItem } from '../lib/chat/render/types';
 import { useValidationFeedbackCoachChat } from '../hooks/useRefinementChat';
 import { useChatUIState } from '../hooks/useChatUIState';
 import { createInvitationLink } from '../hooks/useInvitation';
+import { needsInvitationFollowUp } from '../utils/invitationFollowUp';
 import { buildInvitationShareText } from '../utils/invitationShareText';
 import { needsShareConfirmation, needsShareErrorMessage } from '../utils/needsShareConfirmation';
 import { useAuth, useUpdateMood } from '../hooks/useAuth';
@@ -855,6 +856,8 @@ export function UnifiedSessionScreen({
       // event carries no draft state, so refetch it (also refetched on focus).
       if (event === 'session.joined') {
         queryClient.invalidateQueries({ queryKey: stageKeys.empathyDraft(sessionId) });
+        // Joining also accepts the invitation and moves the inviter on to their next stage.
+        queryClient.invalidateQueries({ queryKey: sessionKeys.state(sessionId) });
       }
 
       // Handle reconciler events - use setQueryData with data included in events (no extra HTTP round-trips)
@@ -1418,10 +1421,27 @@ export function UnifiedSessionScreen({
     }
   }, [hasEmpathyValidationFollowUp, isAwaitingEmpathyValidationFollowUp]);
 
+  const requestedInvitationFollowUpRef = useRef(false);
   const confirmInvitationAndAwaitFollowUp = useCallback(() => {
+    requestedInvitationFollowUpRef.current = true;
     setIsAwaitingInvitationFollowUp(true);
     handleConfirmInvitationMessage();
   }, [handleConfirmInvitationMessage]);
+
+  // The partner accepted before this app confirmed (share sheet still open, or
+  // the app closed from it): ask for the AI's follow-up, once per visit.
+  const isMissingInvitationFollowUp = needsInvitationFollowUp({
+    isInviter: !!invitation?.isInviter,
+    sessionStatus: session?.status,
+    currentStage,
+    acceptedAt: invitation?.acceptedAt,
+    messagesLoaded: !isLoading,
+    messages,
+  });
+  useEffect(() => {
+    if (!isMissingInvitationFollowUp || requestedInvitationFollowUpRef.current) return;
+    confirmInvitationAndAwaitFollowUp();
+  }, [isMissingInvitationFollowUp, confirmInvitationAndAwaitFollowUp]);
 
   // If a fire-and-forget AI response is missed via Ably, poll persisted messages
   // for a bounded window. The derived message checks above clear these latches
