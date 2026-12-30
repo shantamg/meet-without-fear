@@ -265,3 +265,31 @@ describe('knowledge-base topic tags in paths', () => {
     });
   });
 });
+
+// MWF-BACKEND-1Y: the event's metadata holds the live scopes and client, some of whose properties are getter-only.
+describe('the hooks never throw (MWF-BACKEND-1Y)', () => {
+  it('scrubs an event whose metadata reaches a getter-only $, and passes the live scope on as it is', () => {
+    const scope = { _client: { get $() { return []; } } };
+    const event = {
+      type: 'transaction',
+      transaction: `GET ${INVITATION_URL}`,
+      sdkProcessingMetadata: {
+        capturedSpanScope: scope,
+        dynamicSamplingContext: { transaction: `GET ${INVITATION_URL}` },
+      },
+    };
+    const out = scrubSentryTransaction(event);
+    expect(out?.transaction).toBe('GET https://api.example.test/api/invitations/:id');
+    expect(out?.sdkProcessingMetadata.capturedSpanScope).toBe(scope);
+    expectClean(out);
+  });
+
+  it('sends a minimal event, and drops a breadcrumb, that cannot be scrubbed', () => {
+    const unreadable = { get data(): never { throw new Error('no'); } };
+    expect(scrubSentryEvent({ event_id: 'e1', message: TTS_WORDS, breadcrumbs: [unreadable] })).toEqual({
+      event_id: 'e1',
+      tags: { scrub_failed: 'true' },
+    });
+    expect(scrubSentryBreadcrumb(unreadable)).toBeNull();
+  });
+});

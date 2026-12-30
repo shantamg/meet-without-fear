@@ -182,6 +182,7 @@ jest.mock('@meet-without-fear/shared', () => ({
   // The real redactor: the Sentry hooks below run through it.
   redactInvitationRefsDeep: jest.requireActual('@meet-without-fear/shared/utils/redact-invitation')
     .redactInvitationRefsDeep,
+  minimalSentryEvent: jest.requireActual('@meet-without-fear/shared/utils/minimal-sentry-event').minimalSentryEvent,
 }));
 
 describe('Navigation Structure', () => {

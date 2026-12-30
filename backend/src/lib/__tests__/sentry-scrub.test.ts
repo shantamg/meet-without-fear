@@ -19,6 +19,7 @@ import {
   scrubSentryErrorEvent,
   scrubSentryText,
   scrubSentryTransaction,
+  sentryScrubHooks,
   type SentryTransactionEvent,
 } from '../sentry-scrub';
 
@@ -262,5 +263,67 @@ describe('long strings (AR3-7)', () => {
   it('a URL after a long run of scheme characters is still reduced', () => {
     const text = `${'a'.repeat(100)} https://api.example.com/api/tts?text=scared`;
     expect(scrubSentryText(text)).toBe(`${'a'.repeat(100)} https://api.example.com/api/tts`);
+  });
+});
+
+// MWF-BACKEND-1Y: the event's metadata holds the live scopes and client, whose promise buffer has a getter-only `$`.
+// The redactor assigned to it, so every transaction threw.
+describe('sentryScrubHooks never throw (MWF-BACKEND-1Y)', () => {
+  const invite = `/invitations/${ID}`;
+
+  function transactionWithLiveClient() {
+    const client = {
+      url: invite,
+      _promiseBuffer: {
+        get $() {
+          return [];
+        },
+      },
+    };
+    const scope = Object.freeze({ _client: client });
+    const event = {
+      type: 'transaction',
+      transaction: `GET ${invite}`,
+      contexts: { trace: { trace_id: 't', span_id: 's' } },
+      spans: [Object.freeze({ span_id: 'a', description: `GET ${invite}` })],
+      sdkProcessingMetadata: {
+        capturedSpanScope: scope,
+        spanCountBeforeProcessing: 1,
+        dynamicSamplingContext: Object.freeze({ trace_id: 't', transaction: `GET ${invite}` }),
+      },
+    } as unknown as SentryTransactionEvent;
+    return { client, scope, event };
+  }
+
+  it('scrubs a transaction whose metadata reaches a getter-only $, and leaves the live client alone', () => {
+    const { client, scope, event } = transactionWithLiveClient();
+    const out = sentryScrubHooks.beforeSendTransaction(event)!;
+    expect(out.transaction).toBe('GET /invitations/:id');
+    expect(out.spans?.[0].description).toBe('GET /invitations/:id');
+    expect(out.tags).toBeUndefined(); // the full scrub, not the fallback
+    expect(out.sdkProcessingMetadata?.spanCountBeforeProcessing).toBe(1);
+    expect(out.sdkProcessingMetadata?.capturedSpanScope).toBe(scope);
+    expect(out.sdkProcessingMetadata?.dynamicSamplingContext).toEqual({
+      trace_id: 't',
+      transaction: 'GET /invitations/:id',
+    });
+    expect(client.url).toBe(invite);
+  });
+
+  it.each(['beforeSend', 'beforeSendTransaction'] as const)('%s sends a minimal event when the scrub fails', hook => {
+    const event = {
+      event_id: 'e1',
+      message: 'scared',
+      get extra(): never {
+        throw new Error('no');
+      },
+    };
+    const out = sentryScrubHooks[hook](event as never);
+    expect(out).toEqual({ event_id: 'e1', tags: { scrub_failed: 'true' } });
+  });
+
+  it('still drops development events', () => {
+    expect(sentryScrubHooks.beforeSendTransaction({ environment: 'development' } as never)).toBeNull();
+    expect(sentryScrubHooks.beforeSend({ environment: 'development' } as never)).toBeNull();
   });
 });

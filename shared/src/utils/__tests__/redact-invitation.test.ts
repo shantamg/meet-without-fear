@@ -33,7 +33,7 @@ describe('redactInvitationRefs', () => {
 });
 
 describe('redactInvitationRefsDeep', () => {
-  it('redacts every string in an event-shaped object, in place, and survives cycles', () => {
+  it('redacts every string in a copy of an event-shaped object, and survives cycles', () => {
     const event: Record<string, unknown> = {
       transaction: `GET /api/v1/invitations/${ID}`,
       breadcrumbs: [{ category: 'xhr', data: { url: `https://api/v1/invitations/${ID}`, status_code: 200 } }],
@@ -46,9 +46,12 @@ describe('redactInvitationRefsDeep', () => {
       count: 3,
     };
     event.self = event;
-    expect(redactInvitationRefsDeep(event)).toBe(event);
-    expect(JSON.stringify({ ...event, self: undefined })).not.toContain(ID);
-    expect(event.count).toBe(3);
+    const out = redactInvitationRefsDeep(event);
+    expect(JSON.stringify({ ...out, self: undefined })).not.toContain(ID);
+    expect(out.count).toBe(3);
+    expect(out.self).toBe(out);
+    // The input is left as it was.
+    expect(event.transaction).toBe(`GET /api/v1/invitations/${ID}`);
   });
 });
 
@@ -57,21 +60,21 @@ describe('redactInvitationRefsDeep', () => {
 describe('redactInvitationRefsDeep: an id named by its key or a sibling (AR2-12)', () => {
   it('redacts an id under a key that names an invitation', () => {
     const extra = { invitationId: ID, sessionId: ID };
-    redactInvitationRefsDeep(extra);
-    expect(extra.invitationId).toBe(':id');
-    expect(extra.sessionId).toBe(ID);
+    const out = redactInvitationRefsDeep(extra);
+    expect(out.invitationId).toBe(':id');
+    expect(out.sessionId).toBe(ID);
   });
 
   it('redacts an id next to an argument that names an invitation', () => {
     const crumb = { category: 'console', data: { arguments: ['[Invitation] opened', ID] } };
-    redactInvitationRefsDeep(crumb);
-    expect(crumb.data.arguments).toEqual(['[Invitation] opened', ':id']);
+    const out = redactInvitationRefsDeep(crumb);
+    expect(out.data.arguments).toEqual(['[Invitation] opened', ':id']);
   });
 
   it('leaves ids elsewhere in the event alone', () => {
     const event = { extra: { sessionId: ID }, breadcrumbs: [{ data: { arguments: ['[Invitation] opened', 'x'] } }] };
-    redactInvitationRefsDeep(event);
-    expect(event.extra.sessionId).toBe(ID);
+    const out = redactInvitationRefsDeep(event);
+    expect(out.extra.sessionId).toBe(ID);
   });
 
   // Round 2 (the same rule as mobile's scrubber): every UUID at any depth under a key that names an invitation.
@@ -83,9 +86,81 @@ describe('redactInvitationRefsDeep: an id named by its key or a sibling (AR2-12)
         sessionId: ID,
       },
     };
-    redactInvitationRefsDeep(event);
-    expect(event.extra.pendingInvitation).toEqual({ claim: { id: ':id', list: [':id', { ref: 'see :id' }] } });
-    expect(event.extra.invitation_ids).toEqual([':id']);
-    expect(event.extra.sessionId).toBe(ID);
+    const out = redactInvitationRefsDeep(event);
+    expect(out.extra.pendingInvitation).toEqual({ claim: { id: ':id', list: [':id', { ref: 'see :id' }] } });
+    expect(out.extra.invitation_ids).toEqual([':id']);
+    expect(out.extra.sessionId).toBe(ID);
+  });
+});
+
+// MWF-BACKEND-1Y: a Sentry transaction reaches the SDK's promise buffer, whose `$` has only a getter.
+describe('redactInvitationRefsDeep: objects that cannot be written to or read', () => {
+  const PATH = `/invitations/${ID}`;
+
+  it('redacts what a getter-only $ property returns, without assigning to it', () => {
+    const buffer = {
+      get $() {
+        return [PATH];
+      },
+      url: PATH,
+    };
+    expect(redactInvitationRefsDeep({ buffer })).toEqual({
+      buffer: { $: ['/invitations/:id'], url: '/invitations/:id' },
+    });
+  });
+
+  it.each([
+    ['frozen', Object.freeze],
+    ['sealed', Object.seal],
+  ])('redacts a %s object and array', (_name, lock) => {
+    const value = lock({ url: PATH, nested: lock({ list: lock([PATH, lock({ invitationId: ID })]) }) });
+    expect(redactInvitationRefsDeep(value)).toEqual({
+      url: '/invitations/:id',
+      nested: { list: ['/invitations/:id', { invitationId: ':id' }] },
+    });
+  });
+
+  it('redacts a non-writable property', () => {
+    const value = Object.defineProperty({}, 'url', { value: PATH, enumerable: true, writable: false });
+    expect(redactInvitationRefsDeep(value)).toEqual({ url: '/invitations/:id' });
+  });
+
+  it('leaves out a property whose getter throws, and replaces an object that cannot be inspected', () => {
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    const value = {
+      get broken(): string {
+        throw new Error('no');
+      },
+      proxy,
+      url: PATH,
+    };
+    expect(redactInvitationRefsDeep(value)).toEqual({ proxy: '[redacted]', url: '/invitations/:id' });
+  });
+
+  it('redacts the fields of a class instance and leaves dates and binary data as they are', () => {
+    class Holder {
+      url = PATH;
+    }
+    const at = new Date(0);
+    const bytes = new Uint8Array([1, 2]);
+    const out = redactInvitationRefsDeep({ holder: new Holder(), at, bytes });
+    expect(out.holder).toEqual({ url: '/invitations/:id' });
+    expect(out.at).toBe(at);
+    expect(out.bytes).toBe(bytes);
+  });
+
+  it('redacts an object shared by an unnamed and an invitation-named key for each', () => {
+    const shared = { id: ID };
+    expect(redactInvitationRefsDeep({ session: shared, invitation: shared })).toEqual({
+      session: { id: ID },
+      invitation: { id: ':id' },
+    });
+  });
+
+  it('returns nothing unredacted from past the depth limit', () => {
+    let value: Record<string, unknown> = { url: PATH };
+    for (let i = 0; i < 40; i++) value = { child: value };
+    expect(JSON.stringify(redactInvitationRefsDeep(value))).not.toContain(ID);
   });
 });

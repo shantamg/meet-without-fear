@@ -6,9 +6,10 @@
  * given, drops query and client-address attributes, drops console breadcrumbs, strips name keys, and then redacts
  * invitation ids (M20, AR1-10).
  *
- * Pure: each function returns a scrubbed copy and leaves its input alone.
+ * Pure: each function returns a scrubbed copy and leaves its input alone. None throws (MWF-BACKEND-1Y): if a scrub
+ * fails, an event is replaced by a minimal one with no free text and a breadcrumb is dropped.
  */
-import { redactInvitationRefsDeep } from '@meet-without-fear/shared';
+import { minimalSentryEvent, redactInvitationRefsDeep } from '@meet-without-fear/shared';
 
 /** Keys that may contain user names, stripped from `extra` and breadcrumb `data`. */
 const PII_KEYS = new Set([
@@ -137,6 +138,7 @@ interface ScrubbableBreadcrumb {
 interface ScrubbableEvent {
   breadcrumbs?: ScrubbableBreadcrumb[];
   extra?: Record<string, unknown>;
+  sdkProcessingMetadata?: Record<string, unknown>;
 }
 
 function isConsoleBreadcrumb(breadcrumb: ScrubbableBreadcrumb): boolean {
@@ -149,15 +151,30 @@ function scrubBreadcrumbBody<B extends ScrubbableBreadcrumb>(breadcrumb: B): B {
   return out.data ? { ...out, data: withoutPii(out.data) } : out;
 }
 
-/** `beforeBreadcrumb`: a scrubbed copy, or `null` to drop a console breadcrumb. */
+/** `beforeBreadcrumb`: a scrubbed copy, or `null` to drop a console breadcrumb or one that cannot be scrubbed. */
 export function scrubSentryBreadcrumb<B extends ScrubbableBreadcrumb>(breadcrumb: B): B | null {
-  if (isConsoleBreadcrumb(breadcrumb)) return null;
-  return redactInvitationRefsDeep(scrubBreadcrumbBody(breadcrumb));
+  try {
+    if (isConsoleBreadcrumb(breadcrumb)) return null;
+    return redactInvitationRefsDeep(scrubBreadcrumbBody(breadcrumb));
+  } catch {
+    return null;
+  }
 }
 
-/** `beforeSend` and `beforeSendTransaction`: a scrubbed copy of the event. */
-export function scrubSentryEvent<E extends ScrubbableEvent>(event: E): E {
-  const out = scrubDeep(event);
+/**
+ * The SDK's own bookkeeping, deleted before sending. It holds the live scopes and client, so it is passed on by
+ * reference, never walked or copied (MWF-BACKEND-1Y); only the dynamic sampling context is sent, as the envelope's
+ * trace header.
+ */
+function scrubProcessingMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
+  if (!metadata.dynamicSamplingContext) return metadata;
+  const context = redactInvitationRefsDeep(scrubDeep(metadata.dynamicSamplingContext));
+  return { ...metadata, dynamicSamplingContext: context };
+}
+
+function scrubEvent<E extends ScrubbableEvent>(event: E): E {
+  const { sdkProcessingMetadata, ...sent } = event;
+  const out: ScrubbableEvent = scrubDeep(sent);
   if (out.breadcrumbs) {
     out.breadcrumbs = out.breadcrumbs
       .filter((breadcrumb) => !isConsoleBreadcrumb(breadcrumb))
@@ -166,7 +183,20 @@ export function scrubSentryEvent<E extends ScrubbableEvent>(event: E): E {
   if (out.extra) {
     out.extra = withoutPii(out.extra);
   }
-  return redactInvitationRefsDeep(out);
+  const redacted = redactInvitationRefsDeep(out);
+  if (sdkProcessingMetadata) {
+    redacted.sdkProcessingMetadata = scrubProcessingMetadata(sdkProcessingMetadata);
+  }
+  return redacted as E;
+}
+
+/** `beforeSend` and `beforeSendTransaction`: a scrubbed copy of the event. */
+export function scrubSentryEvent<E extends ScrubbableEvent>(event: E): E | null {
+  try {
+    return scrubEvent(event);
+  } catch {
+    return minimalSentryEvent(event);
+  }
 }
 
 /** A transaction carries its URLs in the name, `contexts.trace.data` and every span; the same scrub covers them. */
