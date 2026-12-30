@@ -17,9 +17,11 @@
  *   topic tag), and ip addresses replaced;
  * - invitation ids are redacted everywhere, by text, by key and by sibling (shared redactInvitationRefsDeep).
  * Stack frames keep their location only: no local variables.
+ *
+ * A hook never throws (MWF-BACKEND-1Y): if the scrub fails, a minimal event with no free text goes in its place.
  */
 import type { ErrorEvent, NodeOptions } from '@sentry/node';
-import { redactInvitationRefsDeep, redactTopicTags } from '@meet-without-fear/shared';
+import { minimalSentryEvent, redactInvitationRefsDeep, redactTopicTags } from '@meet-without-fear/shared';
 import { logPath, scrubJsonParseSnippet } from './log-redact';
 
 /** The transaction event a `beforeSendTransaction` hook receives (its type is not re-exported by @sentry/node). */
@@ -250,10 +252,15 @@ function cleanRequest(request: unknown): Json | undefined {
   return out;
 }
 
+/**
+ * The SDK's own bookkeeping, deleted before sending (core envelope.js). It holds the live scopes and, through them,
+ * the live client, so it is passed on by reference: never walked, copied or written to (MWF-BACKEND-1Y). The request
+ * copy and the ip go now regardless; the dynamic sampling context is sent, as the envelope's trace header.
+ */
 function cleanProcessingMetadata(metadata: unknown): unknown {
   if (!isObject(metadata)) return metadata;
-  // The SDK drops this before sending; the request copy and the ip go now regardless.
   const { normalizedRequest: _request, ipAddress: _ip, ...rest } = metadata;
+  if (rest.dynamicSamplingContext) rest.dynamicSamplingContext = redactInvitationRefsDeep(rest.dynamicSamplingContext);
   return rest;
 }
 
@@ -284,8 +291,7 @@ function cleanEvent(event: Json): Json {
         out[key] = value;
         break;
       case 'sdkProcessingMetadata':
-        out.sdkProcessingMetadata = cleanProcessingMetadata(value);
-        break;
+        break; // below, outside the deep redaction
       case 'extra':
       case 'tags':
         out[key] = cleanFree(value, true);
@@ -294,7 +300,11 @@ function cleanEvent(event: Json): Json {
         out[key] = cleanFree(value);
     }
   }
-  return redactInvitationRefsDeep(out);
+  const redacted = redactInvitationRefsDeep(out);
+  if (event.sdkProcessingMetadata !== undefined) {
+    redacted.sdkProcessingMetadata = cleanProcessingMetadata(event.sdkProcessingMetadata);
+  }
+  return redacted;
 }
 
 export function scrubSentryErrorEvent(event: ErrorEvent): ErrorEvent {
@@ -305,18 +315,26 @@ export function scrubSentryTransaction(event: SentryTransactionEvent): SentryTra
   return cleanEvent(event as unknown as Json) as unknown as SentryTransactionEvent;
 }
 
+/** Runs a hook's scrub; if it throws, the minimal event stands in, or null drops the event. It never throws. */
+function scrubSafely<E extends { environment?: string }>(event: E, scrub: (event: E) => E): E | null {
+  try {
+    // Drop development environment events to prevent local dev noise in Sentry
+    if (event.environment === 'development') return null;
+    return scrub(event);
+  } catch {
+    return minimalSentryEvent(event);
+  }
+}
+
 /**
  * The hooks every Sentry client in the backend uses (server.ts). Error events from the logger's Sentry transport
  * (lib/logger.ts, captureException / captureMessage) pass through the same client, so through `beforeSend`.
  */
 export const sentryScrubHooks = {
   beforeSend(event: ErrorEvent): ErrorEvent | null {
-    // Drop development environment events to prevent local dev noise in Sentry
-    if (event.environment === 'development') return null;
-    return scrubSentryErrorEvent(event);
+    return scrubSafely(event, scrubSentryErrorEvent);
   },
   beforeSendTransaction(event: SentryTransactionEvent): SentryTransactionEvent | null {
-    if (event.environment === 'development') return null;
-    return scrubSentryTransaction(event);
+    return scrubSafely(event, scrubSentryTransaction);
   },
 };

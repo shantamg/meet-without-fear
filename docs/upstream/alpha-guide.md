@@ -384,7 +384,7 @@ From [`docs/backend/api/invitations.md`](../backend/api/invitations.md):
   ([`invitation-sign-in-marker.ts`](../../website/lib/invitation-sign-in-marker.ts)).
 - **The id is redacted** from Mixpanel (page URL, referrer, events) on the website and the app, from the backend
   request log ([`app.ts`](../../backend/src/app.ts#L89-L94)) and from Sentry events
-  ([`redact-invitation.ts`](../../shared/src/utils/redact-invitation.ts#L24-L62)).
+  ([`redact-invitation.ts`](../../shared/src/utils/redact-invitation.ts#L24-L105)).
 - Finding ids: M19, M20, CLI-4, CLI-8, API-9.
 
 </details>
@@ -502,7 +502,7 @@ updates arrive only on the next refetch.
 | Paths | topic tags are redacted to the end of the path segment; invitation ids in request-log paths are redacted whatever their case |
 
 The invitation and topic-tag rules are shared by backend and app
-([`redact-invitation.ts`](../../shared/src/utils/redact-invitation.ts#L24-L62),
+([`redact-invitation.ts`](../../shared/src/utils/redact-invitation.ts#L24-L105),
 [`redact-topic-tag.ts`](../../shared/src/utils/redact-topic-tag.ts#L1-L19)). Touch breadcrumbs were not audited
 for user text ([section 7](#7-known-gaps)).
 

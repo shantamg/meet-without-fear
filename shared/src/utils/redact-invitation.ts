@@ -27,36 +27,79 @@ export function redactInvitationRefs(text: string, named = false): string {
 }
 
 const MAX_DEPTH = 16;
+/** Stands in for a value that cannot be inspected: nothing unredacted is returned in its place. */
+const UNREADABLE = '[redacted]';
+
+/** Clones already made, one map per `named`: an object shared by a named and an unnamed path is redacted for each. */
+interface Clones {
+  named: WeakMap<object, unknown>;
+  unnamed: WeakMap<object, unknown>;
+}
 
 /**
- * Applies {@link redactInvitationRefs} to every string inside `value`, in place (a Sentry event, breadcrumb or
- * transaction may be mutated by its hook), and returns it. A string is returned redacted.
+ * A copy of `value` with {@link redactInvitationRefs} applied to every string inside it. The input is never written
+ * to, so frozen, sealed, read-only and getter-only properties are safe (MWF-BACKEND-1Y), and it never throws: a
+ * property whose getter throws is left out, and an object that cannot be inspected, or lies past the depth limit,
+ * becomes `[redacted]`. Cycles and shared references are kept, pointing at the copies.
+ *
+ * Every object with enumerable keys comes back as a plain object, whatever its class; one with none (a Date, a Map)
+ * and binary data come back as they are. So do not pass live objects whose methods are still needed.
  *
  * A string counts as named (AR2-12) when a key on its path names an invitation, at any depth (`extra.invitationId`,
  * `extra.pendingInvitation.claim.id`: the same rule as mobile's scrubber), or, in an array, when a sibling string
  * does (a console breadcrumb's `arguments: ['[Invitation] opened', <id>]`). Other keys of the same object keep their
  * ids.
  */
-export function redactInvitationRefsDeep<T>(
-  value: T,
-  depth = 0,
-  seen: WeakSet<object> = new WeakSet(),
-  named = false,
-): T {
-  if (typeof value === 'string') return redactInvitationRefs(value, named) as T;
-  if (value === null || typeof value !== 'object' || depth >= MAX_DEPTH) return value;
-  if (seen.has(value)) return value;
-  seen.add(value);
-  if (Array.isArray(value)) {
-    const siblingNames = named || value.some(item => typeof item === 'string' && NAMES_INVITATION.test(item));
-    value.forEach((item, i) => {
-      value[i] = redactInvitationRefsDeep(item, depth + 1, seen, siblingNames);
+export function redactInvitationRefsDeep<T>(value: T): T {
+  return redactValue(value, 0, { named: new WeakMap(), unnamed: new WeakMap() }, false) as T;
+}
+
+function redactValue(value: unknown, depth: number, clones: Clones, named: boolean): unknown {
+  if (typeof value === 'string') return redactInvitationRefs(value, named);
+  if (value === null || typeof value !== 'object') return value;
+  const made = named ? clones.named : clones.unnamed;
+  if (made.has(value)) return made.get(value);
+  if (depth >= MAX_DEPTH) return UNREADABLE;
+  try {
+    if (ArrayBuffer.isView(value)) return value;
+    return Array.isArray(value)
+      ? redactArray(value, depth, clones, named)
+      : redactObject(value as Record<string, unknown>, depth, clones, named);
+  } catch {
+    // A hostile object: a proxy whose traps throw, a revoked proxy.
+    made.set(value, UNREADABLE);
+    return UNREADABLE;
+  }
+}
+
+function redactArray(value: unknown[], depth: number, clones: Clones, named: boolean): unknown[] {
+  const out: unknown[] = [];
+  (named ? clones.named : clones.unnamed).set(value, out);
+  const items = Array.from(value);
+  const siblingNames = named || items.some(item => typeof item === 'string' && NAMES_INVITATION.test(item));
+  for (const item of items) out.push(redactValue(item, depth + 1, clones, siblingNames));
+  return out;
+}
+
+function redactObject(value: Record<string, unknown>, depth: number, clones: Clones, named: boolean): unknown {
+  const keys = Object.keys(value);
+  if (keys.length === 0) return value;
+  const out: Record<string, unknown> = {};
+  (named ? clones.named : clones.unnamed).set(value, out);
+  for (const key of keys) {
+    let child: unknown;
+    try {
+      child = value[key];
+    } catch {
+      continue;
+    }
+    // Defined, not assigned: assigning a key called `__proto__` would set the copy's prototype.
+    Object.defineProperty(out, key, {
+      value: redactValue(child, depth + 1, clones, named || NAMES_INVITATION.test(key)),
+      enumerable: true,
+      configurable: true,
+      writable: true,
     });
-    return value;
   }
-  const record = value as Record<string, unknown>;
-  for (const key of Object.keys(record)) {
-    record[key] = redactInvitationRefsDeep(record[key], depth + 1, seen, named || NAMES_INVITATION.test(key));
-  }
-  return value;
+  return out;
 }
