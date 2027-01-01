@@ -1,3 +1,11 @@
+import {
+  applyActivityVisibility,
+  disconnectAbly,
+  getAblyClient,
+  getAblyClientSync,
+  registerAblyPresence,
+} from '../ably';
+
 let mockVisible = false;
 const mockCalls: string[] = [];
 let mockAuthorizeFails = false;
@@ -43,14 +51,6 @@ jest.mock('../api', () => ({
   getAuthToken: jest.fn(async () => 'auth'),
   isE2EAuthMode: jest.fn(() => false),
 }));
-
-import {
-  applyActivityVisibility,
-  disconnectAbly,
-  getAblyClient,
-  getAblyClientSync,
-  registerAblyPresence,
-} from '../ably';
 
 describe('Ably presence and hidden activity', () => {
   beforeEach(() => {
