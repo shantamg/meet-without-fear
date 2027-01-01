@@ -34,8 +34,8 @@
 
   "ai": {
     "provider": "AWS Bedrock",
-    "user_facing_model": "Claude Sonnet 4.5",
-    "user_facing_model_id": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "user_facing_model": "Claude Sonnet 4.6",
+    "user_facing_model_id": "global.anthropic.claude-sonnet-4-6",
     "internal_model": "Claude Haiku 4.5",
     "internal_model_id": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
     "embedding_model": "Amazon Titan Embed Text v2",
