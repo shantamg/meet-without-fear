@@ -3,6 +3,7 @@ title: Security Architecture
 sidebar_position: 1
 description: Security implementation for Meet Without Fear, focusing on privacy isolation and consent enforcement.
 slug: /backend/security
+updated: 2026-06-12
 ---
 # Security Architecture
 
@@ -18,6 +19,12 @@ API-level authorization and role-based access (user vs admin vs AI acting-on-beh
 
 ### Encryption
 AWS Lightsail disks and S3 backups use encryption at rest. Public API traffic uses HTTPS; operator and bot database traffic uses SSH tunnels. API-to-PostgreSQL traffic stays on a private Docker network on the same host, without database TLS. Field-level AES-256-GCM encryption (one `FIELD_ENCRYPTION_KEY`) for every column the target schema marks encrypted — message content, drafts, needs and their shared text, empathy statements, reconciler output, proposals and agreements, follow-ups, reflections, AI memory, wellbeing documents — via a Prisma client extension (model operations, nested writes and included relations) and a raw-SQL helper (`encryptColumnValue` / `decryptRawRows`) that reads the same map. The map records each column's key class under the writer-principal rule (participant / session / user / per-row), the prerequisite for Phase 3's per-key envelopes (W13); see `backend/src/lib/prisma-encryption-middleware.ts` and the share-moment hook in `backend/src/lib/share-moments.ts`. A random-IV cipher cannot be filtered in SQL, and no digest of a plaintext is stored to work around that (work-fdc1 dropped `message.content_hash`, an unsalted SHA-256 of every message that let anyone with SELECT or a backup confirm a guessed message, and that outlived a crypto-shred): the two once-only facilitator lines dedupe on a closed enum key (`message.dedupe_key`, unique per conversation, refused on human rows by a CHECK), the memory duplicate check compares plaintext in the app, and the ops dashboard does not search reflection titles while a key is set.
+
+### Application Logging
+Therapy content is stripped from application logs to prevent session fragments from leaking to Render logs and Sentry breadcrumbs. Instead of logging content substrings, we log metadata-only: character counts, SHA-256 content hashes, or tag lengths. Applied in:
+- Message handling: hidden needs, need-actions, stage 4 walkthroughs, and dispatch tags logged as `{length: N}`
+- Duplicate detection: using content hash instead of substring
+- Reconciler sharing: post-share continuation logged with content length only
 
 ### Audit Logging
 Consent decisions and retrieval attempts recorded for review
