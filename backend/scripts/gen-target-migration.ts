@@ -246,11 +246,11 @@ function main(): void {
     if (a !== b) throw new Error('generator is not deterministic: two runs differ');
     const committed = fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8') : '';
     if (committed !== a) throw new Error(`${OUT} differs from the generator output: regenerate it`);
-    const others = fs
+    const earlier = fs
       .readdirSync(path.dirname(path.dirname(OUT)), { withFileTypes: true })
-      .filter(d => d.isDirectory() && d.name !== MIGRATION_NAME)
+      .filter(d => d.isDirectory() && d.name < MIGRATION_NAME)
       .map(d => d.name);
-    if (others.length) throw new Error(`prisma/migrations holds more than the baseline: ${others.join(', ')}`);
+    if (earlier.length) throw new Error(`Migrations precede the target baseline: ${earlier.join(', ')}`);
     process.stdout.write(
       `ok: two runs byte-identical and equal to ${MIGRATION_NAME}/migration.sql (${Buffer.byteLength(a)} bytes)\n`,
     );

@@ -226,7 +226,7 @@ DATABASE_URL="postgresql://mwf_user:mwf_password@127.0.0.1:5432/meet_without_fea
 
 ### Working on phoenix/target-shape
 
-The target-shape branch has **one** migration, `20261026120000_target_shape_baseline` (owner
+The migration history starts with `20261026120000_target_shape_baseline` (owner
 decision OD7, 2026-10-26: existing data is not preserved; plan
 [`schema-migration-plan-2026-10.md`](../backend/data-model/schema-migration-plan-2026-10.md) §3). It
 builds the target on an **empty** database and refuses one that still has the old shape, so the
@@ -239,7 +239,7 @@ branch uses its own databases instead of `meet_without_fear*`:
 | `mwf_target_e2e` | the E2E harness's database (`e2e/.env.test`); **truncated by every E2E run** |
 | `mwf_target_shadow` | Prisma's shadow database (`SHADOW_DATABASE_URL`), left empty |
 
-Create them (if missing), deploy the baseline into dev, test and e2e, and run the schema gate on each:
+Create them (if missing), apply all pending migrations to dev, test and e2e, and run the schema gate on each:
 
 ```bash
 backend/scripts/target-shape/run-baseline.sh --dev
@@ -249,9 +249,9 @@ It is idempotent: an existing database gets `migrate deploy` (a no-op once appli
 dropped. A database it creates is **owned by `mwf_migrator`** and deployed logged in as it
 (work-k5fk.10.1, design note §6 "four layers"): no runtime role and not the admin owns any object, so
 the app runs on `mwf_app`'s grants alone (`tables.sql`, next to each table). An existing database
-owned by anyone else is reported with a WARNING; drop it and re-run `--dev` to rebuild it. Because the
-baseline migration is edited in place on this branch, a database deployed before a grant change does
-**not** have it either — rebuild after pulling such a change. The API refuses to start on a connection
+owned by anyone else is reported with a WARNING; drop it and re-run `--dev` to rebuild it. The baseline was applied in
+production on 2026-12-29. Keep it unchanged and put later changes in new timestamped migration
+directories. Rerun `--dev` to apply pending migrations to existing databases. The API refuses to start on a connection
 that is a superuser, has BYPASSRLS or owns objects (work-k5fk.10.3), so `APP_DATABASE_URL`,
 `AI_DATABASE_URL`, `WORKER_DATABASE_URL` (both required, no fallback) and (work-k5fk.1: every Clerk-signed request resolves its user on it) `AUTH_DATABASE_URL`
 must be set. In the branch's `backend/.env`:

@@ -436,10 +436,10 @@ project-root/
 - Usage: `import { userAJourney } from '../fixtures/user-a-full-journey'` in tests
 
 **`backend/prisma/migrations/`**
-- Purpose: The single generated baseline migration (`20261026120000_target_shape_baseline/`)
-- Generated: By `npx tsx scripts/gen-target-migration.ts` from `backend/scripts/target-shape/`, never by `prisma migrate dev`
-- Committed: Yes (required; applied with `prisma migrate deploy`)
-- Usage: Never manually edit; a schema change regenerates the baseline (root `CLAUDE.md`, "Database")
+The generated baseline (`20261026120000_target_shape_baseline/`) and subsequent incremental
+migrations are committed here. Keep applied migrations unchanged. Add each change in a later
+timestamped directory with a hand-written `migration.sql`. Prisma applies them in order with
+`prisma migrate deploy`.
 
 **`mobile/src/__tests__/`**
 - Purpose: Test files (co-located with source)

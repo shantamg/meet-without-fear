@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# run-baseline.sh — build the target shape from the single baseline migration
+# run-baseline.sh — build the target shape from the Prisma migration history
 # and prove it (TS-7c; owner decision OD7, 2026-10-26: no data move).
 #
 #   run-baseline.sh <ts7_name> [--as-migrator] [--keep] [--out <dir>]
@@ -9,7 +9,7 @@
 #
 # Default mode, on <ts7_name> (must match ^ts7_[a-z0-9_]+$):
 #   1. generator: two runs byte-identical, equal to the committed migration,
-#      and prisma/migrations holds only the baseline (gen-target-migration.ts --check);
+#      and the baseline comes first (gen-target-migration.ts --check);
 #   2. CREATE DATABASE (dropped first if it exists);
 #   3. `prisma migrate deploy` (DATABASE_URL at the scratch database;
 #      backend/prisma.config.ts) — with --as-migrator, the database is created
@@ -18,7 +18,7 @@
 #   4. check-schema.sh --db (validate / drift empty / pull delta sql_-only /
 #      sql_ names complete);
 #   5. caller test 18: a second `prisma migrate deploy` is a no-op (no pending
-#      migration, one finished _prisma_migrations row, schema dump unchanged);
+#      migration, one finished row per migration, schema dump unchanged);
 #   6. seed-target-fixture.sql, then smoke-baseline.sql (every view as mwf_app);
 #   7. functions-caller-tests.sql (tests 1–17 and 19–34, as mwf_app / mwf_ai / mwf_worker / mwf_auth logins) on
 #      a throwaway clone <ts7_name>_calls, dropped afterwards.
@@ -111,10 +111,12 @@ deploy()     { ( cd "$BACKEND" && DATABASE_URL="$1" "$PRISMA" migrate deploy ); 
 schema_md5() { podman exec "$CONTAINER" pg_dump -U "$SU" -d "$1" --schema-only --no-owner | grep -v '^\\\(un\)\?restrict ' | shasum -a 256 | cut -c1-16; }
 
 # --- 1. generator ----------------------------------------------------------------
-step "1. generator: deterministic, equal to the committed baseline, the only migration"
+step "1. generator: deterministic, equal to the committed baseline"
 ( cd "$REPO" && "$TSX" backend/scripts/gen-target-migration.ts --check ) | sed 's/^/   /'
-MIGRATION_NAME="$(ls "$BACKEND/prisma/migrations" | grep -v '\.toml$')"
-echo "   migrations: $MIGRATION_NAME"
+MIGRATIONS="$(cd "$BACKEND/prisma/migrations" && printf '%s\n' */migration.sql | cut -d/ -f1 | LC_ALL=C sort)"
+MIGRATION_COUNT="$(echo "$MIGRATIONS" | grep -c .)"
+MIGRATION_NAMES="$(echo "$MIGRATIONS" | paste -sd, -)"
+echo "   migrations: $MIGRATION_NAMES"
 
 # --- the checks every built database gets (steps 4–7) ------------------------------
 verify_target() {  # $1 = database, $2 = deploy url
@@ -129,12 +131,12 @@ verify_target() {  # $1 = database, $2 = deploy url
   out18="$(deploy "$url" 2>&1)" || { echo "$out18"; exit 1; }
   echo "$out18" >"$OUT/deploy-2-$d.log"
   after="$(schema_md5 "$d")"
-  n="$(psql_on "$d" -Atc "SELECT count(*) || ' row(s), ' || count(*) FILTER (WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL) || ' finished: ' || string_agg(migration_name, ',') FROM _prisma_migrations")"
+  n="$(psql_on "$d" -Atc "SELECT count(*) || ' row(s), ' || count(*) FILTER (WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL) || ' finished: ' || string_agg(migration_name, ',' ORDER BY migration_name) FROM _prisma_migrations")"
   echo "   second deploy: $(echo "$out18" | grep -E 'No pending migrations|applied' | tr -s ' ' | head -1)"
   echo "   _prisma_migrations: $n"
   echo "   schema dump sha256: before $before, after $after"
   if echo "$out18" | grep -q 'No pending migrations to apply' && [ "$before" = "$after" ] \
-     && [ "$n" = "1 row(s), 1 finished: $MIGRATION_NAME" ]; then
+     && [ "$n" = "$MIGRATION_COUNT row(s), $MIGRATION_COUNT finished: $MIGRATION_NAMES" ]; then
     echo "   PASS 18 second migrate deploy is a no-op"
   else
     echo "   TEST FAILED 18"; exit 1

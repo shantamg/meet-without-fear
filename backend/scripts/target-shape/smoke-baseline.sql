@@ -170,11 +170,14 @@ DO $$ BEGIN
          WHERE need_id = '00000000-0000-7e00-8000-0000000000e4') IS DISTINCT FROM (false, 0) THEN
     RAISE EXCEPTION 'smoke v_need_coverage: expected e1 with a proposal (converted, R20) both are willing on, e4 with none';
   END IF;
-  IF (SELECT (agreement_ids, individual_commitment_ids, open_need_ids) FROM v_session_closure_items
+  -- C never chose on D's commitment. The view respects per-proposal RLS.
+  -- Only the closed outcome helper may return the commitment id to C.
+  IF (SELECT (agreement_ids, individual_commitment_ids, app.closed_individual_commitment_ids(session_id), open_need_ids) FROM v_session_closure_items
       WHERE session_id = '00000000-0000-7e00-8000-0000000005e1')
-     IS DISTINCT FROM (ARRAY['00000000-0000-7e00-8000-000000000ab1'::uuid], ARRAY['00000000-0000-7e00-8000-000000000aa2'::uuid],
+     IS DISTINCT FROM (ARRAY['00000000-0000-7e00-8000-000000000ab1'::uuid], ARRAY[]::uuid[],
+                       ARRAY['00000000-0000-7e00-8000-000000000aa2'::uuid],
                        ARRAY['00000000-0000-7e00-8000-0000000000e4'::uuid]) THEN
-    RAISE EXCEPTION 'smoke v_session_closure_items: expected agreement ab1, commitment aa2, open need e4';
+    RAISE EXCEPTION 'smoke v_session_closure_items: expected agreement ab1, commitment aa2 only via the closure helper, open need e4';
   END IF;
   IF (SELECT (status, cardinality(waiting_on)) FROM v_follow_up_cycle WHERE follow_up_id = '00000000-0000-7e00-8000-000000000ac1')
      IS DISTINCT FROM ('WAITING_FOR_PARTNER'::text, 2) THEN
