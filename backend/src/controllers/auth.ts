@@ -204,13 +204,18 @@ export const updatePushToken = asyncHandler(async (req: Request, res: Response):
  * partner; work-k5fk.32 S8), the presence channel, and the typing channel, the one a client publishes on.
  * Note: 'presence' capability must be on the same channel as subscribe.
  */
-export function ablyCapabilityFor(userId: string, sessionIds: string[]): Record<string, string[]> {
+export function ablyCapabilityFor(
+  userId: string,
+  sessionIds: string[],
+  showActivityStatus = true,
+): Record<string, string[]> {
   // ALWAYS allow access to the user's private notification channel
   // This is required for useNotificationChannel to work regardless of session state
   const capability: Record<string, string[]> = { [REALTIME_CHANNELS.user(userId)]: ['subscribe'] };
   for (const id of sessionIds) {
     capability[REALTIME_CHANNELS.session(id)] = ['subscribe'];
-    capability[REALTIME_CHANNELS.presence(id)] = ['subscribe', 'presence'];
+    // Decision 1: with activity hidden, the user can still see the partner's presence but cannot enter or publish theirs.
+    capability[REALTIME_CHANNELS.presence(id)] = showActivityStatus ? ['subscribe', 'presence'] : ['subscribe'];
     capability[REALTIME_CHANNELS.typing(id)] = ['subscribe', 'publish'];
   }
   return capability;
@@ -252,6 +257,7 @@ export const getAblyToken = asyncHandler(async (req: Request, res: Response): Pr
       success: true,
       data: {
         tokenRequest: mockTokenRequest,
+        showActivityStatus: (await readPreferences(user.id)).privacy.showActivityStatus !== false,
       },
     };
 
@@ -269,9 +275,11 @@ export const getAblyToken = asyncHandler(async (req: Request, res: Response): Pr
     select: { id: true },
   });
 
+  const showActivityStatus = (await readPreferences(user.id)).privacy.showActivityStatus !== false;
   const capability = ablyCapabilityFor(
     user.id,
     sessions.map(s => s.id),
+    showActivityStatus,
   );
 
   try {
@@ -297,6 +305,7 @@ export const getAblyToken = asyncHandler(async (req: Request, res: Response): Pr
           capability: tokenDetails.capability,
           clientId: tokenDetails.clientId || user.id,
         },
+        showActivityStatus,
       },
     };
 
@@ -319,6 +328,7 @@ export const getAblyToken = asyncHandler(async (req: Request, res: Response): Pr
         success: true,
         data: {
           token: mockToken,
+          showActivityStatus,
         },
       };
 
@@ -587,6 +597,29 @@ export const updatePrivacyPreferences = asyncHandler(async (req: Request, res: R
     allowSessionInvites: updates.allowSessionInvites,
     analyticsOptOut: updates.analyticsOptOut,
   });
+
+  if (updates.showActivityStatus !== undefined) {
+    // Content-free ping so each partner refetches the session state and shows the new visibility. Sent directly:
+    // notifySessionMembers would also touch the session's updated_at.
+    try {
+      const sessions = await prisma.session.findMany({
+        where: { participants: { some: { userId: user.id, leftAt: null } } },
+        select: { id: true },
+      });
+      const { getPartnerUserId } = await import('../utils/session');
+      const { publishUserEvent } = await import('../services/realtime');
+      await Promise.all(
+        sessions.map(async s => {
+          const partner = await getPartnerUserId(s.id, user.id);
+          if (partner) {
+            await publishUserEvent(partner, 'session.updated', { sessionId: s.id, kind: 'activity_visibility' });
+          }
+        }),
+      );
+    } catch (error) {
+      logger.warn('[updatePrivacyPreferences] Could not notify partners of activity visibility change', error);
+    }
+  }
 
   const response: ApiResponse<UpdatePrivacyPreferencesResponse> = {
     success: true,

@@ -285,9 +285,10 @@ described above, which is where the change matters.
   The respond endpoints accept an optional `shownSuggestionSha256`; if the suggestion changed since it was shown
   (another device reworded it), accept answers 409 and shares nothing
   ([`sharing.ts`](../../backend/src/services/reconciler/sharing.ts#L729-L734)). The app itself shares through
-  `POST /reconciler/refinement/finalize` with the exact text on the tapped card
-  ([`useRefinementChat.ts`](../../mobile/src/hooks/useRefinementChat.ts#L136-L142)). That route takes `offerId` (a
-  UUID) and `content` (trimmed, 1 to 2,000 characters) and answers 400, sharing nothing, otherwise
+  `POST /reconciler/refinement/finalize` with only the offer id
+  ([`useRefinementChat.ts`](../../mobile/src/hooks/useRefinementChat.ts#L136-L142)). The refinement chat stores each
+  version it proposes as the offer's suggestion; finalize takes `offerId` (a UUID) alone and shares that stored
+  suggestion, latest version first. Anything else is 400, sharing nothing
   ([`reconciler.ts`](../../shared/src/dto/reconciler.ts#L202-L213)).
 - **Consent before the partner joined** answers 400; the draft is kept and reviewed after the join
   ([`stage2.ts`](../../backend/src/controllers/stage2.ts#L583)).
@@ -458,10 +459,11 @@ updates arrive only on the next refetch.
   the view changed a read receipt, because their "Seen" line depends on it
   ([`sessions.ts`](../../backend/src/controllers/sessions.ts#L881-L900)). The ping's arrival time tells them roughly
   when.
-- **Not covered, and a decision for you:** Ably presence (the online dot) still enters the presence channel whatever
-  the setting ([`useRealtime.ts`](../../mobile/src/hooks/useRealtime.ts#L565-L570),
-  [token capability](../../backend/src/controllers/auth.ts#L207-L217)); and `GET /sessions/:id/state` still returns
-  the partner's stage start and finish times. See [section 10](#10-decisions-needed).
+- With activity off, Ably presence (the online dot) only subscribes: the token grants no `presence` capability
+  ([token capability](../../backend/src/controllers/auth.ts#L207-L217)), and the app does not enter the presence channel
+  ([`useRealtime.ts`](../../mobile/src/hooks/useRealtime.ts#L565-L570)). The partner sees "Activity hidden".
+- With activity off, the session state, the session progress and the session list return null for the partner's stage
+  start and finish times.
 - Realtime events carry no private content anywhere: a handler refetches the affected query.
 - Finding ids: M3, API-4, CLI-6.
 
@@ -520,7 +522,10 @@ both `main` and this branch), not by sending a test event:
 
 A forced error against a test DSN would confirm it; we have not done that, on `main` or here. The app's hooks also
 scrub the native SDK's network breadcrumbs, which are merged into an event before `beforeSend`; a native crash report
-is a separate path, see [section 10](#10-decisions-needed). Finding ids: M23, AR-1, AR-2, AR-3, AR-9,
+is a separate path. iOS native HTTP request breadcrumbs and Android native connectivity breadcrumbs are off. The
+installed SDK has no switch for Android native HTTP request breadcrumbs. The JavaScript `beforeBreadcrumb` hook does not
+run for a report the native SDK sends itself, so filtering there would not close that gap; JavaScript request
+breadcrumbs remain and are scrubbed. See [section 10](#10-decisions-needed). Finding ids: M23, AR-1, AR-2, AR-3, AR-9,
 AR-10.
 
 </details>
@@ -603,7 +608,7 @@ knowledge-base screens that call `/inner-thoughts/knowledge-base/*` hit routes t
 | Unread badge | session `updatedAt` after last view | a message in your own conversation after last view | "partner joined" no longer badges | |
 | `analyzing` in `GET /empathy/status` | true while analyzing | always `false` | the status no longer exists | [`empathy-status.ts`](../../backend/src/services/empathy-status.ts#L182) |
 | Partner text in prompts | raw, as assistant-role turns | labeled and quoted, never the assistant role | a partner's message could instruct the other's AI | [`input-sanitizer.ts`](../../backend/src/services/input-sanitizer.ts#L67) |
-| Voice WebSocket `/realtime` | 100 MiB frames before auth | 64 KiB | one request could exhaust memory | [`realtime-transcription.ts`](../../backend/src/services/realtime-transcription.ts#L50) |
+| Voice WebSocket `/realtime` | 100 MiB frames before auth | removed | the app talks to AssemblyAI directly | — |
 | Ids | CUID | UUID (v7 for new rows); message id `<conversationId>:<seq>` | database-minted, ordered ids | [section 4](#4-api-changes-for-client-developers) |
 | `prisma migrate dev` | used | removed from scripts and docs | the schema is hand-written SQL | [section 5](#changing-the-schema) |
 | A failed Decline on the home screen | showed the accept error ("Could not accept…") | "Could not decline…" | the message named the wrong action | [`useInvitation.ts`](../../mobile/src/hooks/useInvitation.ts#L69-L85) |
@@ -661,12 +666,12 @@ A removed route now answers 404.
 | Error statuses | — | 413 / 415 from the body parser; constraint violations 400 (check, not null) or 409 (unique, foreign key) with `details.constraint` ([`errors.ts`](../../backend/src/middleware/errors.ts#L132-L133)) |
 | First sign-in | — | 403 `EMAIL_NOT_VERIFIED`, 403 `EMAIL_NOT_ACCEPTED`, 409 `ACCOUNT_LINK_CONFLICT` ([`errors.ts`](../../backend/src/middleware/errors.ts#L44-L66)) |
 | `GET /invitations/:id` | `name` for anyone | `name` only for the inviter; new `addressed`, `claimedByYou`; 403 once someone else claimed it |
-| Invitation accept, decline, acknowledge | any non-inviter | 403 for anyone but the claimer; 409 if the pair already has a live session or the session is full |
+| Invitation accept, decline, acknowledge | any non-inviter | 403 for anyone but the claimer; 409 if the pair already has a live session or the session is full; 409 when another accept already took the invitation or joined the session |
 | Reconciler routes | 404 for non-members | 404 if the session does not exist, 403 if you are not in it |
 | `POST /reconciler/run`, `GET /reconciler/status` | both directions' analysis | flags only |
 | `GET /empathy/status` | `analyzing`, `myReconcilerResult` | `analyzing` always `false`; `myReconcilerResult` always `null` |
 | `POST /consent/revoke` | `{ revoked, revokedAt }` | adds `alreadyDelivered` |
-| `POST /reconciler/refinement/finalize` | `offerId`, `content` required | `offerId` a UUID, `content` trimmed and 1 to 2,000 characters; 400 otherwise |
+| `POST /reconciler/refinement/finalize` | `offerId`, `content` required | `offerId` a UUID; any other field (such as `content`) is 400 |
 | Share suggestion respond endpoints | — | optional `shownSuggestionSha256` (64 lowercase hex); 409 when the suggestion changed |
 | Stage 4 selections | `{ decision, note? }` | `expectedVersion` required ([`strategy.ts`](../../shared/src/dto/strategy.ts#L706-L725)) |
 | `GET /sessions/:id/stage4` | everyone's proposals and selections | cards add `isShared`, `canShare`, `canRemove`, `origin`, `version`; coverage rows split into `hasProposal`, `onlyMyDrafts`, `iAmWilling`, `partnerWilling` ([`strategy.ts`](../../shared/src/dto/strategy.ts#L200-L243)) |
@@ -1015,16 +1020,16 @@ npm run test:db -- needs-share.target -t "holds none of Bob"
 
 | # | Question | Options | We recommend |
 |---|---|---|---|
-| 1 | The online dot (Ably presence) ignores "Show activity status: off". Should it? | (a) leave it; (b) grant only `subscribe` on the presence channel when the setting is off, and skip `presence.enter` in the app | (b): the server is the enforcing layer; a token minted before the change keeps the old grant until refreshed |
-| 2 | The server returns the partner's stage start and finish times when their activity is hidden | (a) leave; (b) null them when hidden | (b) |
-| 3 | A native crash report is sent by the native SDK, outside our JavaScript hooks, and may carry URLs (invitation links, text-to-speech queries) in its network breadcrumbs | (a) accept; (b) turn native network breadcrumbs off; (c) a native-side scrubber | (b) |
-| 4 | `refinement/finalize` shares the text the client sends. Accept only text the server has seen? | (a) leave (the sharer's own words); (b) require a server-issued fingerprint of the text shown | (b) before beta |
-| 5 | Two invitation accepts at the same moment: one gets 400 "not ready" | (a) leave; (b) answer 409 | (b): it is a conflict |
-| 6 | Quote the topic frame to the AI as the inviter's text? | (a) leave it unlabeled; (b) quote it as partner text for the invitee's AI | (b): it is the inviter's words |
+| 1 | The online dot (Ably presence) ignores "Show activity status: off". Should it? | (a) leave it; (b) grant only `subscribe` on the presence channel when the setting is off, and skip `presence.enter` in the app | **Decided (b), implemented:** with activity off, the Ably token grants only `subscribe` on presence channels and the app does not enter presence. Changing the setting refreshes this device's token, and the partner is pinged to refetch session state. Session state returns `session.partnerShowsActivity`; the app shows "Activity hidden" separately from offline. Another device of the same user keeps its old token until that token is refreshed |
+| 2 | The server returns the partner's stage start and finish times when their activity is hidden | (a) leave; (b) null them when hidden | **Decided (b), implemented:** session state, session progress and the session list return null for the partner's stage start and finish times when the partner hides activity; reached partner milestones keep their keys with null timestamps |
+| 3 | A native crash report is sent by the native SDK, outside our JavaScript hooks, and may carry URLs (invitation links, text-to-speech queries) in its network breadcrumbs | (a) accept; (b) turn native network breadcrumbs off; (c) a native-side scrubber | **Decided (b), implemented on iOS** (`enableNetworkBreadcrumbs: false`). **Android gap:** `@sentry/react-native` 8.28.1 only lets the app turn off connectivity-change breadcrumbs (`enableNetworkEventBreadcrumbs: false`, also set); there is no Android switch for native HTTP request breadcrumbs |
+| 4 | `refinement/finalize` shares the text the client sends. Accept only text the server has seen? | (a) leave (the sharer's own words); (b) require a server-issued fingerprint of the text shown | **Decided, implemented:** finalize accepts only `offerId` and shares the offer's stored suggestion; a request carrying text gets 400. The refinement chat stores each version it proposes as the offer's suggestion. See [the audit of other routes](client-sent-data-audit.md) |
+| 5 | Two invitation accepts at the same moment: one gets 400 "not ready" | (a) leave; (b) answer 409 | **Decided (b), implemented:** the losing concurrent accept gets 409 `CONFLICT`, both for the same invitation and for another invitation to a session already joined. An invitation not yet ready still gets 400 |
+| 6 | Quote the topic frame to the AI as the inviter's text? | (a) leave it unlabeled; (b) quote it as partner text for the invitee's AI | **Decided (b), implemented:** the invitee's AI gets the topic frame as quoted partner text, attributed to the inviter |
 | 7 | Push tokens are used for 90 days after the last registration | 30, 90 or 180 days | 90 |
 | 8 | Add a Clerk `session.ended` webhook? | (a) no, rely on the 5-minute check (60 minutes when Clerk is unreachable); (b) yes ([what it needs](#sign-out-and-devices)) | (b) before beta; implemented |
-| 9 | Remove the `/realtime` voice WebSocket? It has no client (the app talks to AssemblyAI directly) | (a) keep; (b) remove | (b) |
-| 10 | Stance visibility in Stage 4 is per session: after your first shared stance you see the partner's stance on every proposal they share later, before you choose on it | (a) per session (now); (b) per proposal | (b) |
+| 9 | Remove the `/realtime` voice WebSocket? It has no client (the app talks to AssemblyAI directly) | (a) keep; (b) remove | **Decided (b), implemented:** the endpoint, its tests and its smoke checks are removed; the app talks to AssemblyAI directly |
+| 10 | Stance visibility in Stage 4 is per session: after your first shared stance you see the partner's stance on every proposal they share later, before you choose on it | (a) per session (now); (b) per proposal | **Decided (b), implemented as the interim:** the partner's stance on a proposal (card, earlier stance, `partnerSelections`) shows only once the viewer has shared their own stance on that proposal; the partner's willingness on a need shows only once the viewer has shared on every proposal covering it. The Stage 4 sub-chat prompt follows the same rule. The `proposal_choice` RLS policy enforces the same per-proposal rule; the partner's overall status is computed from content-free facts that never carry a decision or a note. The later Stage 4 rebuild reveals only the overlap once both have finished choosing |
 | 11 | Does the alpha set a Sentry DSN? | (a) yes, with the scrubbers above and Sentry's server-side scrubbing on; (b) no, until a beta | (a), with server-side scrubbing and IP storage off |
 | 12 | Does the alpha host or its proxy write access logs? The text-to-speech words are in the URL until the fix in [section 7](#7-known-gaps). Our Caddyfile has no `log` directive, so Caddy writes none, and the API's request log drops queries; a different proxy may not | (a) turn access logs off or strip queries; (b) fix text to speech first | (a) now, (b) before beta |
 
@@ -1038,9 +1043,9 @@ npm run test:db -- needs-share.target -t "holds none of Bob"
 6. [`context-formatters.ts`](../../backend/src/services/context-formatters.ts#L182), [`stage-prompts.ts`](../../backend/src/services/stage-prompts.ts#L1336).
 7. [`push-session-gate.ts`](../../backend/src/services/push-session-gate.ts#L27).
 8. [integrations.md](../architecture/integrations.md).
-9. [`realtime-transcription.ts`](../../backend/src/services/realtime-transcription.ts#L75-L80).
-10. [`app.has_shared_choices`](../../backend/scripts/target-shape/trailer.sql#L2085) and the
-    [`proposal_choice` policy](../../backend/scripts/target-shape/trailer.sql#L4185-L4188).
+9. Removed (`backend/src/server.ts` no longer attaches a voice WebSocket).
+10. [`app.has_shared_choice_on`](../../backend/scripts/target-shape/trailer.sql#L2086) and the
+    [`proposal_choice` policy](../../backend/scripts/target-shape/trailer.sql#L4214-L4217).
 11. [`server.ts`](../../backend/src/server.ts#L1-L15), [`_layout.tsx`](../../mobile/app/_layout.tsx#L23-L39).
 12. [`useSpeech.ts`](../../mobile/src/hooks/useSpeech.ts#L189-L198), [`infra/aws/Caddyfile`](../../infra/aws/Caddyfile).
 

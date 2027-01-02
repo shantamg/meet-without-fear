@@ -22,6 +22,12 @@ import {
 } from '../../controllers/auth';
 import { UnauthorizedError, ValidationError } from '../../middleware/errors';
 
+const mockReadPreferences = jest.fn();
+jest.mock('../../services/user-settings', () => ({
+  ...jest.requireActual('../../services/user-settings'),
+  readPreferences: (...args: unknown[]) => mockReadPreferences(...args),
+}));
+
 // Mock Prisma
 
 // Helper to create mock request
@@ -224,6 +230,7 @@ describe('Auth API', () => {
       it('still hands a development client the mock token outside E2E mode', async () => {
         delete process.env.E2E_AUTH_BYPASS;
         process.env.NODE_ENV = 'development';
+        mockReadPreferences.mockResolvedValueOnce({ privacy: { showActivityStatus: false } });
         const req = createMockRequest({ user: mockUser });
         const res = { json: jest.fn() };
 
@@ -232,6 +239,16 @@ describe('Auth API', () => {
         const body = res.json.mock.calls[0][0];
         expect(body.data.tokenRequest.keyName).toBe('mock-key-name');
         expect(body.data.realtimeDisabled).toBeUndefined();
+        expect(body.data.showActivityStatus).toBe(false);
+      });
+    });
+
+    it('grants only subscribe on presence channels when the user hides activity (decision 1)', () => {
+      expect(ablyCapabilityFor('u1', ['s1'], false)).toEqual({
+        'meetwithoutfear:user:u1': ['subscribe'],
+        'meetwithoutfear:session:s1': ['subscribe'],
+        'meetwithoutfear:presence:s1': ['subscribe'],
+        'meetwithoutfear:typing:s1': ['subscribe', 'publish'],
       });
     });
 

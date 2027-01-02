@@ -248,6 +248,14 @@ describeTarget('Stage 4 proposals are private until their creator shares them (H
     // A stance he has not shared does not open Ada's.
     expect(await count(bob, 'proposal_choice', 'user_id = $1', [ada])).toBe(0);
     await as('mwf_app', bob, `SELECT app.choices_share($1)`, [session]);
+    // Decision 10: sharing a stance on another proposal does not open this one.
+    expect(await count(bob, 'proposal_choice', 'user_id = $1 AND proposal_id = $2', [ada, checkin])).toBe(0);
+    expect(await willingIdsFor(bob, partnershipNeed)).not.toContain(ada);
+    await as('mwf_app', bob, `SELECT app.choice_set($1, 'WILLING', NULL, $2)`, [
+      checkin,
+      await versionOf(run, checkin),
+    ]);
+    await as('mwf_app', bob, `SELECT app.choices_share($1)`, [session]);
     expect(await count(bob, 'proposal_choice', 'user_id = $1 AND proposal_id = $2', [ada, checkin])).toBe(1);
     expect(await willingIdsFor(bob, partnershipNeed)).toContain(ada);
   });
@@ -275,6 +283,10 @@ describeTarget('Stage 4 proposals are private until their creator shares them (H
         r => r.id,
       ),
     ).toEqual([draftChoice]);
+    // Decision 10: released by Ada, still hidden from Bob until he shares his own stance on this proposal.
+    expect(await count(bob, 'proposal_choice', 'proposal_id = $1 AND user_id = $2', [draft, ada])).toBe(0);
+    await as('mwf_app', bob, `SELECT app.choice_set($1, 'WILLING', NULL, $2)`, [draft, await versionOf(run, draft)]);
+    await as('mwf_app', bob, `SELECT app.choices_share($1)`, [session]);
     expect(await count(bob, 'proposal_choice', 'proposal_id = $1 AND user_id = $2', [draft, ada])).toBe(1);
   });
 

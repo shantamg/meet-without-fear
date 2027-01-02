@@ -1,10 +1,5 @@
-/**
- * Print which target baseline the harness builds templates from
- * (`../target-baseline.ts`): the in-tree migration, the TS-7c branch, or the
- * composed fallback.
- *
- *   npx tsx src/testing/golden/tools/baseline-source.ts
- */
-import { targetBaselineSql } from '../target-baseline';
+/** Print the ordered migration files used to build golden templates. */
+import * as path from 'path';
+import { targetMigrationPaths } from '../target-baseline';
 
-process.stdout.write(`${targetBaselineSql().source}\n`);
+for (const file of targetMigrationPaths()) console.log(path.relative(path.resolve(__dirname, '../../../..'), file));

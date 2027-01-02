@@ -1,11 +1,9 @@
 /**
- * AR2-10 (work-vvcv): POST /sessions/:id/reconciler/refinement/finalize is the app's real share route for context:
- * its `content` is what the partner reads. It is validated by a schema (a string, trimmed, non-empty, at most
- * REFINEMENT_CONTENT_MAX characters; offerId a UUID) and answered 400 otherwise, with nothing read or shared. A valid
- * body shares the trimmed text. The service is mocked; the share itself is in the reconciler target tests.
+ * Decision 4: POST /sessions/:id/reconciler/refinement/finalize takes the offer id only and shares the server's stored
+ * suggestion for that offer. A body that carries text (content) is answered 400, with nothing read or shared. The
+ * service is mocked; the share itself is in the reconciler target tests.
  */
 import type { Request, Response } from 'express';
-import { REFINEMENT_CONTENT_MAX } from '@meet-without-fear/shared';
 
 const SESSION = '00000000-0000-7000-8000-000000000001';
 const BOB = '00000000-0000-7000-8000-000000000002';
@@ -56,20 +54,18 @@ async function finalize(body: unknown) {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockFindOffer.mockResolvedValue({ id: OFFER, attempt: { authorUserId: ADA } });
+  mockFindOffer.mockResolvedValue({
+    id: OFFER,
+    attempt: { authorUserId: ADA },
+    suggestedContent: '  I felt alone that night.  ',
+  });
   mockShareAccepted.mockResolvedValue({ sharedMessageId: 'm1' });
 });
 
 it.each([
-  ['no content', { offerId: OFFER }],
-  ['empty content', { offerId: OFFER, content: '' }],
-  ['whitespace only', { offerId: OFFER, content: ' \n\t ' }],
-  ['a number', { offerId: OFFER, content: 42 }],
-  ['an object', { offerId: OFFER, content: { text: 'I felt alone' } }],
-  ['an array', { offerId: OFFER, content: ['I felt alone'] }],
-  ['too long', { offerId: OFFER, content: 'a'.repeat(REFINEMENT_CONTENT_MAX + 1) }],
-  ['no offer id', { content: 'I felt alone' }],
-  ['an offer id that is not a UUID', { offerId: 'x', content: 'I felt alone' }],
+  ['client text', { offerId: OFFER, content: 'Words the server never stored' }],
+  ['no offer id', {}],
+  ['an offer id that is not a UUID', { offerId: 'x' }],
 ])('%s: 400, nothing read, nothing shared', async (_label, body) => {
   const res = await finalize(body);
   expect(res.status).toBe(400);
@@ -79,18 +75,15 @@ it.each([
   expect(mockShareAccepted).not.toHaveBeenCalled();
 });
 
-it('shares the trimmed text, at the maximum length too', async () => {
-  const atMax = 'b'.repeat(REFINEMENT_CONTENT_MAX);
-  for (const [content, shared] of [
-    ['  I felt alone that night.  \n', 'I felt alone that night.'],
-    [atMax, atMax],
-  ]) {
-    mockShareAccepted.mockClear();
-    const res = await finalize({ offerId: OFFER, content });
-    expect(res.status).toBe(200);
-    expect(mockShareAccepted).toHaveBeenCalledWith(
-      expect.objectContaining({ offerId: OFFER, sharedContent: shared, refinement: shared }),
-    );
-    expect(res.body.data.sharedContent).toBe(shared);
-  }
+it('shares the stored suggestion, trimmed, when given only the offer id', async () => {
+  const res = await finalize({ offerId: OFFER });
+  expect(res.status).toBe(200);
+  expect(mockShareAccepted).toHaveBeenCalledWith(
+    expect.objectContaining({
+      offerId: OFFER,
+      sharedContent: 'I felt alone that night.',
+      refinement: 'I felt alone that night.',
+    }),
+  );
+  expect(res.body.data.sharedContent).toBe('I felt alone that night.');
 });

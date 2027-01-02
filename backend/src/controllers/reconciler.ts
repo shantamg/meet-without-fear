@@ -18,11 +18,13 @@
 import { promptName } from '../services/input-sanitizer';
 import { Request, Response } from 'express';
 import { logger } from '../lib/logger';
+import { cleanVisibleAIText } from '../utils/visible-text';
 import { prisma } from '../lib/prisma';
 import {
   runReconcilerRequestSchema,
   respondToShareOfferRequestSchema,
   refinementFinalizeRequestSchema,
+  REFINEMENT_CONTENT_MAX,
   type RunReconcilerResponse,
   type ReconcilerStatusResponse,
   type RespondToShareOfferResponse,
@@ -497,10 +499,10 @@ Respond with ONLY the message text, no additional formatting or explanation.`;
  */
 export async function refinementChatMessageHandler(req: Request, res: Response): Promise<void> {
   try {
-    const { offerId, messages, proposedContent } = req.body as {
+    // The current proposal is the offer's stored suggestion; a proposedContent sent by an older client is ignored.
+    const { offerId, messages } = req.body as {
       offerId: string;
       messages: Array<{ role: 'user' | 'assistant'; content: string }>;
-      proposedContent?: string;
     };
     if (!offerId || !messages || !Array.isArray(messages)) {
       errorResponse(res, 'VALIDATION_ERROR', 'offerId and messages are required', 400);
@@ -530,10 +532,7 @@ ${userName}'s partner tried to understand their perspective but missed something
 ${shareOffer.result.suggestedShareFocus ? `What the suggestion focuses on: ${shareOffer.result.suggestedShareFocus}` : ''}
 ${shareOffer.suggestedReason || shareOffer.result.suggestedShareReason ? `Why sharing it would help: ${shareOffer.suggestedReason || shareOffer.result.suggestedShareReason}` : ''}
 
-AI's initial suggestion for what to share:
-"${shareOffer.suggestedContent || ''}"
-
-${proposedContent ? `Current proposed content:\n"${proposedContent}"` : ''}
+${shareOffer.suggestedContent ? `Current proposed content:\n"${shareOffer.suggestedContent}"` : ''}
 
 YOUR APPROACH:
 1. UNDERSTAND FIRST: If ${userName}'s message is vague, emotional, or exploratory, ask a focused question to understand what feels off about the current suggestion. Do NOT propose new content yet.
@@ -569,7 +568,17 @@ WHEN NOT PROVIDING A REVISED VERSION:
       aiResponse.match(/<revised[_ ]?text>([\s\S]*?)<\/revised[_ ]?text>/i) ||
       aiResponse.match(/<revised>([\s\S]*?)<\/revised>/i) ||
       aiResponse.match(/<draft>([\s\S]*?)<\/draft>/i);
-    const extractedContent = contentMatch ? contentMatch[1].trim() : null;
+    const extracted = contentMatch ? cleanVisibleAIText(contentMatch[1].trim()) : null;
+    // Decision 4: the latest version the refinement chat proposes becomes the offer's stored suggestion, which
+    // finalize then shares. Only the subject's own open offer, and only a saved version is offered for sharing.
+    let extractedContent: string | null = null;
+    if (extracted && extracted.length <= REFINEMENT_CONTENT_MAX) {
+      const saved = await prisma.contextShareOffer.updateMany({
+        where: { id: shareOffer.id, status: { in: ['OFFERED', 'PENDING'] } },
+        data: { suggestedContent: extracted },
+      });
+      if (saved.count > 0) extractedContent = extracted;
+    }
     const visibleResponse = aiResponse
       .replace(
         /<(?:content|revised[_ ]?text|revised|draft)>[\s\S]*?<\/(?:content|revised[_ ]?text|revised|draft)>/gi,
@@ -590,13 +599,13 @@ WHEN NOT PROVIDING A REVISED VERSION:
  */
 export async function refinementFinalizeHandler(req: Request, res: Response): Promise<void> {
   try {
-    // AR2-10: what the partner reads. Validated before anything is read; the trimmed text is what is shared.
+    // Decision 4: the request names the offer only. Validated before anything is read.
     const parsed = refinementFinalizeRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       errorResponse(res, 'VALIDATION_ERROR', 'Invalid request body', 400, parsed.error.issues);
       return;
     }
-    const { offerId, content } = parsed.data;
+    const { offerId } = parsed.data;
     const caller = await reconcilerCaller(req, res);
     if (!caller) return;
     const { sessionId, me, parties, userId } = caller;
@@ -626,6 +635,14 @@ export async function refinementFinalizeHandler(req: Request, res: Response): Pr
     }
     const subjectName = me.name || 'You';
     const guesserName = guesser.name || 'your partner';
+
+    // Decision 4: the stored suggestion, as the accept route shares it; never text from the client.
+    const content = cleanVisibleAIText(shareOffer.suggestedContent || '').trim();
+    if (!content) {
+      logger.error('[refinementFinalizeHandler] suggestedContent was empty, cannot proceed', { shareOfferId: offerId });
+      errorResponse(res, 'INTERNAL_ERROR', 'Share suggestion content is empty', 500);
+      return;
+    }
 
     const priorShareCount = await prisma.contextShareOffer.count({
       where: { sessionId, subjectUserId: me.userId, status: 'ACCEPTED' },
@@ -660,6 +677,7 @@ export async function refinementFinalizeHandler(req: Request, res: Response): Pr
       attempt: shareOffer.attempt,
       sharedContent: content,
       refinement: content,
+      offerUnchangedSince: shareOffer.updatedAt,
       subjectAckMessage,
       reflectionMessage,
     });
@@ -667,6 +685,10 @@ export async function refinementFinalizeHandler(req: Request, res: Response): Pr
     await notifyContextShared(sessionId, userId, guesser);
     successResponse(res, { status: 'shared', messageId: sharedMessageId, sharedContent: content });
   } catch (error) {
+    if (error instanceof ShownSuggestionChangedError) {
+      errorResponse(res, 'CONFLICT', 'The share suggestion changed since it was shown; nothing was shared', 409);
+      return;
+    }
     logger.error('[refinementFinalizeHandler] Error:', error);
     errorResponse(res, 'INTERNAL_ERROR', 'Failed to finalize refinement', 500);
   }

@@ -262,6 +262,11 @@ describe('Sentry init in the root layout', () => {
     expect(initOptions().integrations).toContainEqual({ name: 'Breadcrumbs', options: { console: false } });
   });
 
+  it('turns native network breadcrumbs off', () => {
+    expect(initOptions().enableNetworkBreadcrumbs).toBe(false);
+    expect(initOptions().enableNetworkEventBreadcrumbs).toBe(false);
+  });
+
   it('scrubs URLs in every hook (AR2-1)', () => {
     const tts = 'https://api.example.test/api/tts?text=I+am+scared';
     const { beforeBreadcrumb, beforeSend, beforeSendTransaction } = initOptions();

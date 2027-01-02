@@ -23,7 +23,15 @@
 
 import { isTargetShape } from '../../testing/golden/shape';
 import { Client } from 'pg';
-import { adaAndInvitee, appUrlFor, httpAs, openTargetRun, randomUuidV7, type TargetRun } from './target-roles';
+import {
+  adaAndInvitee,
+  appUrlFor,
+  BASE_URL,
+  httpAs,
+  openTargetRun,
+  randomUuidV7,
+  type TargetRun,
+} from './target-roles';
 
 const describeTarget = isTargetShape() ? describe : describe.skip;
 jest.setTimeout(180_000);
@@ -289,9 +297,11 @@ describeTarget('invitations on the target, as mwf_app (the decline as the job)',
       expect(await sqlCode(ada.id, invite, [sessionId, ada.id])).toBe('MWS01');
       expect(await sqlCode(jo.id, invite, [sessionId, jo.id])).toBe('MWS01');
 
-      // The invitation that got past the check seats no one. The app refuses first (the session is ACTIVE, no
+      // The invitation that got past the check seats no one. The app refuses first with a conflict (the session is ACTIVE, no
       // longer INVITED); the database refuses the accept's seat itself, whatever the app checked.
-      expect((await http(kim, 'post', `/invitations/${ids[1]}/accept`)).status).toBe(400);
+      const late = await http(kim, 'post', `/invitations/${ids[1]}/accept`);
+      expect(late.status).toBe(409);
+      expect(late.body.error.code).toBe('CONFLICT');
       const c = new Client({ connectionString: appUrlFor(run.fx.target, run.fx.database) });
       await c.connect();
       try {
@@ -330,6 +340,54 @@ describeTarget('invitations on the target, as mwf_app (the decline as the job)',
       expect(results.map(r => r.status).sort()).toEqual([200, 409]);
       expect(await humans(sessionId)).toBe(2);
     });
+  });
+
+  it('two accepts of the same invitation at once: one seats, the other gets 409', async () => {
+    const nia = { id: randomUuidV7(), email: String(process.pid) + '-nia@e2e.test' };
+    await http(nia, 'get', '/sessions');
+    const created = await http(ada, 'post', '/sessions', { inviteName: 'Nia' });
+    expect(created.status).toBe(201);
+    const sessionId: string = created.body.data.session.id;
+    const invitationId: string = created.body.data.invitationId;
+    await ready(sessionId);
+
+    // Hold the invitation's lock until both requests have read it as PENDING and are waiting to accept it.
+    const url = new URL(BASE_URL);
+    url.pathname = '/' + run.fx.database;
+    const lock = new Client({ connectionString: url.toString() });
+    await lock.connect();
+    let pending: Promise<{ status: number; body: any }[]> | undefined;
+    try {
+      await lock.query('BEGIN');
+      await lock.query('SELECT id FROM invitation WHERE id = $1 FOR UPDATE', [invitationId]);
+      const path = '/invitations/' + invitationId + '/accept';
+      pending = Promise.all([http(nia, 'post', path), http(nia, 'post', path)]);
+      let waiting = 0;
+      for (let i = 0; i < 100 && waiting < 2; i++) {
+        const rows = await run.sql<{ waiting: number }>(
+          "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%invitation_answer%'",
+        );
+        waiting = rows[0].waiting;
+        if (waiting < 2) await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      expect(waiting).toBe(2);
+      await lock.query('COMMIT');
+      const results = await pending;
+      expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+      expect(results.find(r => r.status === 409)?.body.error).toMatchObject({
+        code: 'CONFLICT',
+        message: 'Invitation has already been accepted',
+      });
+    } finally {
+      await lock.query('ROLLBACK').catch(() => undefined);
+      await lock.end();
+      if (pending) await pending.catch(() => undefined);
+    }
+    expect(
+      await run.sql('SELECT user_id FROM participant WHERE session_id = $1 AND user_id <> $2', [sessionId, ada.id]),
+    ).toEqual([{ user_id: nia.id }]);
+    // A later request is still the plain "already accepted" refusal.
+    expect((await http(nia, 'post', '/invitations/' + invitationId + '/accept')).status).toBe(400);
   });
 
   it('the database: one claim wins, the answer is the claimer’s, accepted_by is the claimer', async () => {

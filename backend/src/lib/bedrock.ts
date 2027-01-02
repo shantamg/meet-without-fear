@@ -28,7 +28,7 @@ export { bedrockCircuitBreaker, embeddingCircuitBreaker };
 
 // AWS Bedrock Pricing (USD per 1,000 tokens) - Updated Feb 2026
 const PRICING: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> = {
-  'global.anthropic.claude-sonnet-4-5-20250929-v1:0': {
+  'global.anthropic.claude-sonnet-4-6': {
     input: 0.003,
     output: 0.015,
     cacheRead: 0.0003,
@@ -42,7 +42,12 @@ const PRICING: Record<string, { input: number; output: number; cacheRead: number
   },
   'amazon.titan-embed-text-v2:0': { input: 0.00002, output: 0.0, cacheRead: 0, cacheWrite: 0 },
   // Legacy entries for historical cost lookups
-  'global.anthropic.claude-sonnet-4-6': { input: 0.003, output: 0.015, cacheRead: 0.0003, cacheWrite: 0.00375 },
+  'global.anthropic.claude-sonnet-4-5-20250929-v1:0': {
+    input: 0.003,
+    output: 0.015,
+    cacheRead: 0.0003,
+    cacheWrite: 0.00375,
+  },
   'anthropic.claude-3-5-sonnet-20241022-v2:0': { input: 0.003, output: 0.015, cacheRead: 0, cacheWrite: 0 },
   'anthropic.claude-3-5-haiku-20241022-v1:0': { input: 0.001, output: 0.005, cacheRead: 0, cacheWrite: 0 },
 };
@@ -164,8 +169,7 @@ export const BEDROCK_HAIKU_MODEL_ID =
 
 // Sonnet: Empathetic model for user-facing responses
 // Better at nuance, empathy, and natural conversation
-export const BEDROCK_SONNET_MODEL_ID =
-  process.env.BEDROCK_SONNET_MODEL_ID || 'global.anthropic.claude-sonnet-4-5-20250929-v1:0';
+export const BEDROCK_SONNET_MODEL_ID = process.env.BEDROCK_SONNET_MODEL_ID || 'global.anthropic.claude-sonnet-4-6';
 
 // Titan: Embedding model for semantic search
 // Outputs 1024-dimensional vectors for similarity matching

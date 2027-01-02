@@ -268,7 +268,7 @@ wait_healthy api 40 || { compose logs --tail 60 api; die "API readiness failed (
 echo "   api healthy ($APP_IMAGE)"
 
 # --- 6. caddy --------------------------------------------------------------------------
-step "6. caddy (one origin: web export + /api /health /realtime)"
+step "6. caddy (one origin: web export + /api /health)"
 CADDY_HASH="$(shasum -a 256 "$HERE/Caddyfile" | cut -c1-12)"
 if [ -n "$(service_id caddy)" ] && [ "$(cat "$LOCAL/caddy.stamp" 2>/dev/null)" != "$CADDY_HASH" ]; then
   compose up -d --no-deps --force-recreate caddy

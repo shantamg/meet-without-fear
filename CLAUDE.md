@@ -19,14 +19,13 @@ The two partners, any third account, the AI pipeline and the background jobs are
 
 The schema is hand-written SQL, not Prisma-managed. **Never run `prisma migrate dev` or `prisma db push`.**
 
-- Source: `backend/scripts/target-shape/` — `tables.sql` (types, tables), `trailer.sql` (functions, triggers, roles, policies, grants), `sql-only.sql` (what Prisma cannot express). `backend/prisma/schema.prisma` mirrors the tables by hand.
-- The single migration `backend/prisma/migrations/20261026120000_target_shape_baseline/` is generated. Do not edit it. There are no incremental migrations yet: the database starts empty, so a schema change regenerates the baseline.
-- To change the schema (run from `backend/`):
-  1. Edit the SQL source and mirror it in `schema.prisma`.
-  2. `npx tsx scripts/gen-target-migration.ts`, then the same with `--check`.
-  3. `bash scripts/target-shape/rebuild-shared-dbs.sh <repo-root> <outdir>` rebuilds the dev, test, e2e and shadow databases and the golden templates. It destroys their data.
-  4. Commit the regenerated migration and fixtures. Explain any golden diff beyond ids and timestamps.
-  5. `bash scripts/target-shape/run-baseline.sh <ts7_name>` proves the baseline builds and passes its SQL caller tests.
+- The generated baseline `backend/prisma/migrations/20261026120000_target_shape_baseline/` was applied in production on 2026-12-29. Keep it and its SQL inputs in `backend/scripts/target-shape/` unchanged.
+- For schema changes, run from `backend/`.
+  1. Add a later timestamped directory under `prisma/migrations/` with a hand-written `migration.sql`. Mirror table changes in `prisma/schema.prisma`.
+  2. Verify the frozen baseline with `npx tsx scripts/gen-target-migration.ts --check`.
+  3. Test the upgrade on a populated scratch database and the full history on a fresh one as `mwf_migrator`.
+  4. Rebuild the golden templates and explain any fixture changes beyond IDs and timestamps.
+  5. `bash scripts/target-shape/run-baseline.sh <ts7_name> --as-migrator` tests the full history and SQL callers.
 - Style: idiomatic Postgres. Unquoted snake_case identifiers, inline keys, default constraint names, strong types (domains, enums, `timestamptz`), a comment on everything.
 - Local Postgres setup: `docs/development/local-setup.md`.
 

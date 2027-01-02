@@ -211,6 +211,8 @@ export interface ContextBundle {
   topicFrame?: {
     text: string;
     confirmedAt: string;
+    /** The reader is the invitee: the topic is the inviter's own words. */
+    fromInviter?: boolean;
   };
 
   // Condensed prior-stage context from this user's own lane only.
@@ -663,7 +665,11 @@ export async function buildContextForParticipant(
     stageContext: { stage, milestones: milestoneMap(milestones) },
     topicFrame:
       session.topicFrame && session.topicFrameConfirmedAt
-        ? { text: session.topicFrame, confirmedAt: session.topicFrameConfirmedAt.toISOString() }
+        ? {
+            text: session.topicFrame,
+            confirmedAt: session.topicFrameConfirmedAt.toISOString(),
+            ...(invitation && invitation.invitedByUserId !== userId ? { fromInviter: true } : {}),
+          }
         : undefined,
     priorStageSummaries: buildPriorStageSummaries(
       ownMessages,

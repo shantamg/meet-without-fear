@@ -1,15 +1,6 @@
 /**
- * Golden harness — the target-shape baseline (TS-9).
- *
- * The harness builds its target fixture templates (`mwf_tfx_*`) from the
- * single baseline migration TS-7c produced
- * (`prisma/migrations/<ts>_target_shape_baseline/migration.sql`), applied
- * verbatim — exactly what `prisma migrate deploy` applies (no
- * `_prisma_migrations` row: a template is never deployed to again). There is
- * no fallback: a branch without the baseline fails loudly (fix round 1: the
- * composed and git-ref fallbacks were dead code that could silently build a
- * different schema). The dev databases mwf_target_dev/test/shadow are TS-7c's
- * `run-baseline.sh --dev`, not this.
+ * Build golden templates from the same ordered SQL files as Prisma deploy.
+ * Templates are never deployed to again, so they need no migration ledger.
  */
 
 import * as fs from 'fs';
@@ -19,24 +10,18 @@ import { DbTarget, createDatabase, dropDatabase, withClient } from './db';
 const BACKEND = path.resolve(__dirname, '../../..');
 const MIGRATIONS = path.join(BACKEND, 'prisma/migrations');
 
-/** The committed baseline migration. Throws when the branch has none. */
-export function baselineMigrationPath(): string {
-  const dirs = fs.existsSync(MIGRATIONS)
-    ? fs.readdirSync(MIGRATIONS).filter(d => /_target_shape_baseline$/.test(d))
-    : [];
-  if (dirs.length !== 1) {
-    throw new Error(
-      `target-baseline: expected exactly one *_target_shape_baseline migration in ${MIGRATIONS}, found ${dirs.length} ` +
-        `(${dirs.join(', ') || 'none'}). The target harness builds only from TS-7c's baseline.`,
-    );
+/** Require the target baseline first, followed by every incremental migration. */
+export function targetMigrationPaths(): string[] {
+  const dirs = fs
+    .readdirSync(MIGRATIONS, { withFileTypes: true })
+    .filter(entry => entry.isDirectory())
+    .map(entry => entry.name)
+    .sort();
+  const baselines = dirs.filter(name => name.endsWith('_target_shape_baseline'));
+  if (baselines.length !== 1 || dirs[0] !== baselines[0]) {
+    throw new Error(`Expected one target baseline first in ${MIGRATIONS}, found ${dirs.join(', ')}`);
   }
-  return path.join(MIGRATIONS, dirs[0], 'migration.sql');
-}
-
-/** The whole target baseline as one script, and where it came from. */
-export function targetBaselineSql(): { source: string; sql: string } {
-  const p = baselineMigrationPath();
-  return { source: path.relative(BACKEND, p), sql: fs.readFileSync(p, 'utf8') };
+  return dirs.map(dir => path.join(MIGRATIONS, dir, 'migration.sql'));
 }
 
 /**
@@ -61,8 +46,8 @@ export function migratorTarget(t: DbTarget): DbTarget {
 }
 
 /**
- * (Re)create `database` OWNED BY mwf_migrator and apply the target baseline in
- * one transaction, logged in as mwf_migrator (the superuser only creates and
+ * (Re)create `database` OWNED BY mwf_migrator and apply the migrations in
+ * order, logged in as mwf_migrator (the superuser only creates and
  * drops the database). Refuses any name outside the target prefixes (never
  * meet_without_fear*, mwf_fx_*, mwf_run_*, ts6_*, ts7_*).
  */
@@ -72,27 +57,22 @@ export async function buildTargetDatabase(t: DbTarget, database: string): Promis
       `buildTargetDatabase: refusing "${database}" (allowed: mwf_tfx_*, mwf_trun_*; dev databases come from run-baseline.sh --dev)`,
     );
   }
-  const { source, sql } = targetBaselineSql();
+  const files = targetMigrationPaths();
+  const source = files.map(file => path.relative(BACKEND, file)).join(', ');
   await dropDatabase(t, database);
   await createDatabase(t, database, TARGET_OWNER);
   try {
     await withClient(
       migratorTarget(t),
       async c => {
-        await c.query('BEGIN');
-        try {
-          await c.query(sql);
-          await c.query('COMMIT');
-        } catch (e) {
-          await c.query('ROLLBACK').catch(() => undefined);
-          throw e;
-        }
+        // Each file runs in one implicit transaction, as in Prisma migrate deploy.
+        for (const file of files) await c.query(fs.readFileSync(file, 'utf8'));
       },
       database,
     );
   } catch (e) {
     await dropDatabase(t, database);
-    throw new Error(`Applying the target baseline to ${database} failed: ${(e as Error).message}`);
+    throw new Error(`Applying target migrations to ${database} failed: ${(e as Error).message}`);
   }
   return { source };
 }

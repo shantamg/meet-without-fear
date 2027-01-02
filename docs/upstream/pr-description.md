@@ -188,16 +188,16 @@ Detail: [alpha guide, section 8](https://github.com/phyrworks/meet-without-fear/
 
 | # | Question | Recommendation |
 |---|---|---|
-| 1 | Should the online dot respect "Show activity status: off"? The dot ignores the setting today. | yes: grant only `subscribe` on presence when the setting is off |
-| 2 | Should the API return a partner's stage start and finish times when the partner hides activity? The API returns them today. | no: return null |
-| 3 | Native crash reports bypass the JavaScript scrubber and may carry URLs in network breadcrumbs. Keep those breadcrumbs? | no: turn native network breadcrumbs off |
-| 4 | `refinement/finalize` shares whatever text the client sends. Restrict the route to text the server has already seen? | yes, before beta |
-| 5 | When two accepts arrive at once, the losing request gets 400. Change the status? | yes: answer 409 |
-| 6 | Quote the topic frame to the AI as the inviter's text? | yes |
+| 1 | Should the online dot respect "Show activity status: off"? The dot ignores the setting today. | yes: grant only `subscribe` on presence when the setting is off — **decided and implemented** |
+| 2 | Should the API return a partner's stage start and finish times when the partner hides activity? The API returns them today. | no: return null — **decided and implemented** |
+| 3 | Native crash reports bypass the JavaScript scrubber and may carry URLs in network breadcrumbs. Keep those breadcrumbs? | no: turn native network breadcrumbs off — **decided and implemented on iOS; Android has no equivalent switch for HTTP requests** |
+| 4 | `refinement/finalize` shares whatever text the client sends. Restrict the route to text the server has already seen? | yes, before beta — **decided and implemented: finalize takes only `offerId` and shares the stored suggestion** |
+| 5 | When two accepts arrive at once, the losing request gets 400. Change the status? | yes: answer 409 — **decided and implemented** |
+| 6 | Quote the topic frame to the AI as the inviter's text? | yes — **decided and implemented** |
 | 7 | A push token stays valid for 90 days after registration. Keep 90 days? | yes |
 | 8 | Add a Clerk `session.ended` webhook? | yes, before beta |
-| 9 | Remove the `/realtime` voice WebSocket? No client uses the endpoint. | yes |
-| 10 | Stance visibility is decided per session today. Decide per proposal instead? | yes |
+| 9 | Remove the `/realtime` voice WebSocket? No client uses the endpoint. | yes — **decided and implemented** |
+| 10 | Stance visibility is decided per session today. Decide per proposal instead? | yes — **decided and implemented as the interim** (per proposal, until the Stage 4 rebuild reveals only the overlap) |
 | 11 | Should the alpha set a Sentry DSN? | yes, with Sentry's server-side scrubbing on |
 | 12 | Should the alpha host or proxy write access logs? Text-to-speech requests carry the spoken words in the URL. | no: turn access logs off, or strip query strings |
 

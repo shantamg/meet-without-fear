@@ -9,6 +9,7 @@ import {
   milestoneMap,
   PARTNER_VISIBLE_MILESTONES,
   partnerMilestoneMap,
+  partnerProgressFor,
   latestStageRow,
   messageStage,
   progressDTO,
@@ -98,6 +99,25 @@ describe('stage shim — partnerMilestoneMap (never wider than the old partner g
       invitation_sent: true,
     });
     expect(JSON.stringify(partnerMilestoneMap(0, EVERYTHING))).not.toContain(EVERYTHING[0].reachedAt.toISOString());
+  });
+
+  it('keeps the reached milestones and the boolean invitation flag when the partner hides activity', () => {
+    const progress = {
+      stage: 0,
+      status: 'IN_PROGRESS' as const,
+      startedAt: t(0).toISOString(),
+      completedAt: null,
+      milestones: partnerMilestoneMap(0, EVERYTHING),
+    };
+    expect(partnerProgressFor(progress, true)).toBe(progress);
+    expect(partnerProgressFor(progress, false)).toEqual({
+      stage: 0,
+      status: 'IN_PROGRESS',
+      startedAt: null,
+      completedAt: null,
+      milestones: { compact_signed: null, invitation_sent: true },
+    });
+    expect(progress.milestones.compact_signed).toBe(EVERYTHING[1].reachedAt.toISOString());
   });
 
   it('carries only reached milestones, with their instants', () => {

@@ -35,7 +35,8 @@ import {
   loadProposals,
   proposalEditableBy,
   loadStage4Needs,
-  loadVisibleChoices,
+  currentChoices,
+  loadVisibleChoiceHistory,
   resolveNeedLabels,
   setProposalNeeds,
   substanceEdit,
@@ -405,7 +406,7 @@ export async function buildSystemPrompt(input: PromptBuildInput): Promise<BuiltP
             })
           : Promise.resolve([] as Array<{ role: string; kind: string; senderUserId: string | null; content: string }>),
         loadProposals(sessionId, participant),
-        loadVisibleChoices(sessionId, participant),
+        loadVisibleChoiceHistory(sessionId, participant),
       ])
     : [[], [], []];
 
@@ -420,11 +421,17 @@ export async function buildSystemPrompt(input: PromptBuildInput): Promise<BuiltP
     .join('\n\n');
 
   const active = proposals.filter(p => p.status === 'ACTIVE');
+  // Per proposal (decision 10, interim): the partner's stance on a proposal is given only once the participant has
+  // shared their own stance on that proposal.
+  const sharedOn = new Set(
+    choices.filter(s => s.userId === participant?.userId && s.sharedAt !== null).map(s => s.proposalId),
+  );
+  const current = currentChoices(choices);
   const inventoryBlock = active.length
     ? active
         .map(p => {
-          const stances = choices
-            .filter(s => s.proposalId === p.id)
+          const stances = current
+            .filter(s => s.proposalId === p.id && (s.userId === participant?.userId || sharedOn.has(p.id)))
             .map(s => `${s.userId === participant?.userId ? 'self' : 'partner'}=${s.decision}`)
             .join(', ');
           // A draft is the participant's alone until they share it (H3): the partner has not seen it.

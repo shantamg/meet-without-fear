@@ -485,6 +485,21 @@ export function progressDTO(
   };
 }
 
+/**
+ * A partner's progress with its stage start and finish times and its milestone instants withheld when the partner
+ * hides their activity. Reached milestones keep their keys (the value null), so whether one was reached stays known.
+ */
+export function partnerProgressFor(progress: ProgressDTOShape, showsActivity: boolean): ProgressDTOShape {
+  if (showsActivity) return progress;
+  const hidden: ProgressDTOShape = { ...progress, startedAt: null, completedAt: null };
+  if (progress.milestones) {
+    hidden.milestones = Object.fromEntries(
+      Object.entries(progress.milestones).map(([key, value]) => [key, typeof value === 'boolean' ? value : null]),
+    ) as PartnerMilestoneMap;
+  }
+  return hidden;
+}
+
 /** The milestones each stage requires (the stage is complete once all are reached). */
 const STAGE_REQUIRED_MILESTONES: Record<number, readonly MilestoneKey[]> = {
   0: ['compact_signed'],

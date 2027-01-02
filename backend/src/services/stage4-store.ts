@@ -25,7 +25,7 @@
  * H3, work-3q76); a co-participant's `proposal_choice` row is read only once
  * that participant shared it (shared_at, per row — a replaced shared row stays
  * readable as an earlier stance; work-k5fk.39), and only by a viewer who has
- * shared a stance of their own (APIB-3, in the policy); partner needs are
+ * shared a stance of their own on that proposal (APIB-3, decision 10, in the policy); partner needs are
  * `need_share` rows only.
  */
 
@@ -256,10 +256,22 @@ export async function loadVisibleChoiceHistory(sessionId: string, viewer: Seat):
     FROM proposal_choice c
     JOIN proposal pr ON pr.id = c.proposal_id AND pr.session_id = ${sessionId}::uuid
     WHERE c.session_id = ${sessionId}::uuid
-      AND (c.user_id = ${viewer.userId}::uuid OR c.shared_at IS NOT NULL)
+      AND (c.user_id = ${viewer.userId}::uuid
+           OR (c.shared_at IS NOT NULL
+               AND EXISTS (SELECT 1 FROM proposal_choice mine
+                            WHERE mine.session_id = c.session_id AND mine.proposal_id = c.proposal_id
+                              AND mine.user_id = ${viewer.userId}::uuid AND mine.shared_at IS NOT NULL)))
     ORDER BY c.created_at, c.id`,
     { note: 'proposal_choice.note' },
   );
+}
+
+/** Content-free facts of co-participants' shared choices (decision 10), for their overall stance status. */
+export async function loadPartnerChoiceFacts(sessionId: string): Promise<ChoiceFacts[]> {
+  return prisma.$queryRaw<ChoiceFacts[]>`
+    SELECT f.proposal_id AS "proposalId", f.user_id AS "userId", f.shared_at AS "sharedAt",
+           f.replaced_at AS "replacedAt"
+      FROM app.partner_choice_facts(${sessionId}::uuid) f`;
 }
 
 /** What the stance rules read of a choice row. */
@@ -507,12 +519,19 @@ export async function loadClosure(sessionId: string): Promise<ClosureRow | null>
   })) as ClosureRow | null;
 }
 
-/** `v_session_closure_items`: agreements, individual commitments, open (shared) needs. */
+/**
+ * `v_session_closure_items`: agreements, individual commitments, open (shared) needs. Once the session is closed, the
+ * individual commitments are both partners' committed ones (app.closed_individual_commitment_ids): the view reads the
+ * creator's stance under the caller's RLS, which decision 10 hides on a proposal the caller shared no stance on.
+ */
 export async function loadClosureItems(sessionId: string): Promise<ClosureItems> {
   const [row] = await prisma.$queryRaw<ClosureItems[]>`
-    SELECT agreement_ids AS "agreementIds", individual_commitment_ids AS "individualCommitmentIds",
-           open_need_ids AS "openNeedIds"
-    FROM v_session_closure_items WHERE session_id = ${sessionId}::uuid`;
+    SELECT v.agreement_ids AS "agreementIds",
+           CASE WHEN EXISTS (SELECT 1 FROM session_closure sc WHERE sc.session_id = v.session_id)
+                THEN app.closed_individual_commitment_ids(v.session_id)
+                ELSE v.individual_commitment_ids END AS "individualCommitmentIds",
+           v.open_need_ids AS "openNeedIds"
+    FROM v_session_closure_items v WHERE v.session_id = ${sessionId}::uuid`;
   return row ?? { agreementIds: [], individualCommitmentIds: [], openNeedIds: [] };
 }
 

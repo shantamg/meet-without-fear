@@ -8,6 +8,7 @@
 import React from 'react';
 import { render, fireEvent } from '@testing-library/react-native';
 import { SessionChatHeader } from '../SessionChatHeader';
+import { PartnerInfoDrawer } from '../PartnerInfoDrawer';
 import { ConnectionStatus } from '@meet-without-fear/shared';
 
 describe('SessionChatHeader', () => {
@@ -87,6 +88,39 @@ describe('SessionChatHeader', () => {
       expect(getByTestId('session-chat-header-online-status')).toHaveTextContent(
         'offline'
       );
+    });
+  });
+
+  describe('hidden partner activity', () => {
+    it('shows activity hidden in the header, distinct from offline', async () => {
+      const view = await render(
+        <SessionChatHeader
+          partnerName="Alex"
+          partnerOnline={true}
+          partnerShowsActivity={false}
+          connectionStatus={ConnectionStatus.CONNECTED}
+        />
+      );
+      expect(view.getByTestId('session-chat-header-online-status')).toHaveTextContent('Activity hidden');
+      expect(view.getByTestId('status-dot')).toHaveStyle({ backgroundColor: 'transparent' });
+      expect(view.queryByText('offline')).toBeNull();
+    });
+
+    it('shows activity hidden in the partner drawer, without last seen', async () => {
+      const view = await render(
+        <PartnerInfoDrawer
+          visible
+          name="Alex"
+          isOnline
+          showsActivity={false}
+          lastSeenAt={new Date().toISOString()}
+          stageDescription="Stage"
+          onClose={() => undefined}
+        />
+      );
+      expect(view.getByText('Activity hidden')).toBeTruthy();
+      expect(view.queryByText(/Last seen|Not online|Online now/)).toBeNull();
+      expect(view.getByTestId('partner-info-status-dot')).toHaveStyle({ backgroundColor: 'transparent' });
     });
   });
 

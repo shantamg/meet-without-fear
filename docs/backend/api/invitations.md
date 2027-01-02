@@ -228,6 +228,7 @@ curl -X POST /api/v1/invitations/inv_def456/accept \
 | `NOT_FOUND` | Invitation doesn't exist |
 | `VALIDATION_ERROR` (400) | Invitation has expired, has already been accepted/declined, or the caller is the inviter trying to accept their own invitation |
 | `FORBIDDEN` (403) | Someone else claimed it first (first opener claims) |
+| `CONFLICT` (409) | A concurrent accept won, or another invitation already joined someone to this session; also when the pair already has a live session or the session is full |
 
 ---
 

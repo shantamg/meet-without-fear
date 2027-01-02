@@ -45,6 +45,11 @@ jest.mock('../../lib/ably', () => {
   return {
     getAblyClient: jest.fn().mockResolvedValue(mockAblyClient),
     getAblyClientSync: jest.fn(() => mockAblyClient),
+    registerAblyPresence: (channel: typeof mockChannel, name: () => string) => ({
+      enter: () => Promise.resolve(channel.presence.enter({ name: name() })),
+      leave: () => Promise.resolve(channel.presence.leave()),
+      unregister: () => undefined,
+    }),
     reconnectAbly: jest.fn(),
     getAblyConnectionState: jest.fn(() => 'connecting'),
   };

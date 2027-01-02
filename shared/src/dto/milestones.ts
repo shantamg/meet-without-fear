@@ -38,9 +38,10 @@ export type MilestoneMap = Partial<Record<MilestoneKey, string>>;
  * except `invitation_sent`, which is `true` when reached — the old partner
  * gate JSON carried `invitationSent: true` with no instant, and the partner's
  * invitation instant stays unexposed (strict parity, work-keq6). Which keys
- * appear at all is the backend's PARTNER_VISIBLE_MILESTONES.
+ * appear at all is the backend's PARTNER_VISIBLE_MILESTONES. When the partner
+ * hides their activity, a reached milestone keeps its key and its instant is null.
  */
-export type PartnerMilestoneMap = Partial<Record<Exclude<MilestoneKey, 'invitation_sent'>, string>> & {
+export type PartnerMilestoneMap = Partial<Record<Exclude<MilestoneKey, 'invitation_sent'>, string | null>> & {
   invitation_sent?: true;
 };
 

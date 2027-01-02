@@ -206,10 +206,12 @@ export type RespondToShareOfferRequest = z.infer<typeof respondToShareOfferReque
  */
 export const REFINEMENT_CONTENT_MAX = 2000;
 
-/** POST /sessions/:id/reconciler/refinement/finalize: the offer, and the text to share (trimmed). */
-export const refinementFinalizeRequestSchema = z.object({
+/**
+ * POST /sessions/:id/reconciler/refinement/finalize: the offer only (decision 4). The server shares its own stored
+ * suggestion for that offer — the latest version the refinement chat proposed — never text the client sends.
+ */
+export const refinementFinalizeRequestSchema = z.strictObject({
   offerId: z.string().uuid(),
-  content: z.string().trim().min(1, 'Content is required').max(REFINEMENT_CONTENT_MAX, 'Content too long'),
 });
 
 export type RefinementFinalizeRequest = z.infer<typeof refinementFinalizeRequestSchema>;

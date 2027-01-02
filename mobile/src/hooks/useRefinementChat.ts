@@ -1,8 +1,8 @@
 /**
  * useRefinementChat Hook
  *
- * Manages stateless refinement chat for refining share offer content.
- * Client manages full message history — no DB writes for chat messages.
+ * Manages refinement chat for refining share offer content.
+ * Client manages full message history; the server stores each proposed version as the offer's suggestion.
  * Uses regular POST (not SSE) since the backend returns a simple JSON response.
  */
 
@@ -92,15 +92,11 @@ export function useRefinementChat(sessionId: string, offerId: string, initialSug
       // Add the new user message
       apiMessages.push({ role: 'user', content });
 
-      // Derive latest proposed content from message history
-      const latestProposed = [...messages].reverse().find(m => m.proposedContent)?.proposedContent ?? null;
-
       return post<RefinementChatResponse>(
         `/sessions/${sessionId}/reconciler/refinement/message`,
         {
           offerId,
           messages: apiMessages,
-          proposedContent: latestProposed,
         }
       );
     },
@@ -135,10 +131,11 @@ export function useRefinementChat(sessionId: string, offerId: string, initialSug
 
   // Mutation for finalizing the share
   const finalizeMutation = useMutation({
-    mutationFn: async (content: string) => {
+    mutationFn: async () => {
+      // Decision 4: only the offer; the server shares its stored suggestion.
       return post<RefinementFinalizeResponse>(
         `/sessions/${sessionId}/reconciler/refinement/finalize`,
-        { offerId, content }
+        { offerId }
       );
     },
     onSuccess: () => {
@@ -184,8 +181,8 @@ export function useRefinementChat(sessionId: string, offerId: string, initialSug
   );
 
   const finalizeShare = useCallback(
-    (content: string) => {
-      finalizeMutation.mutate(content);
+    (_content?: string) => {
+      finalizeMutation.mutate();
     },
     [finalizeMutation]
   );

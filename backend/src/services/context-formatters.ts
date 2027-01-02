@@ -258,7 +258,13 @@ export function formatContextForPrompt(rawBundle: ContextBundle, options?: Conte
 
   if (bundle.topicFrame?.text) {
     parts.push('--- Conversation topic ---');
-    parts.push(`Confirmed topic: "${bundle.topicFrame.text}"`);
+    if (bundle.topicFrame.fromInviter) {
+      parts.push(
+        `Confirmed topic, in the inviter's own words: ${quotePartnerContent(bundle.topicFrame.text, 'conversation topic', { inline: true })}`,
+      );
+    } else {
+      parts.push(`Confirmed topic: "${bundle.topicFrame.text}"`);
+    }
     parts.push(
       'Use this as orientation only. Stage gates still come from StageProgress and explicit product lifecycle state.',
     );

@@ -26,11 +26,18 @@ import { markSharedContextViewed } from '../services/shared-context-view';
 import { notifyPartner, publishSessionEvent } from '../services/realtime';
 import { successResponse, errorResponse } from '../utils/response';
 import { getPartnerUserId, isSessionCreator, departedParticipantUsers } from '../utils/session';
-import { getCoParticipants, getPartnerParticipant, seatOf, type Seat } from '../services/participant-resolver';
+import {
+  getCoParticipantPresence,
+  getCoParticipants,
+  getPartnerParticipant,
+  seatOf,
+  type Seat,
+} from '../services/participant-resolver';
 import { pingStage2Refresh } from '../services/empathy-realtime';
 import {
   loadMilestones,
   loadStageStates,
+  partnerProgressFor,
   progressDTO,
   unreachedStageMilestones,
   witnessStartedAt,
@@ -281,7 +288,10 @@ export async function getProgress(req: Request, res: Response): Promise<void> {
       ...progressDTO(myState, { milestones: 'own' }),
       feelHeardCheckOffered: readState?.feelHeardOfferedAt != null,
     };
-    const partnerProgress = progressDTO(partnerState, { milestones: 'partner' });
+    const partnerProgress = partnerProgressFor(
+      progressDTO(partnerState, { milestones: 'partner' }),
+      partnerSeat ? (await getCoParticipantPresence(partnerSeat)).showsActivity : true,
+    );
 
     successResponse(res, {
       myProgress,

@@ -20,8 +20,8 @@ import {
 import { successResponse, errorResponse } from '../utils/response';
 import { getPgSqlState } from '../middleware/errors';
 import { generateSessionStatusSummary, departedParticipantUsers, FORMER_PARTICIPANT_NAME } from '../utils/session';
-import { getPartnerParticipant, loadSessionParties } from '../services/participant-resolver';
-import { loadStageStates, progressDTO } from '../services/stage-shim';
+import { getCoParticipantPresence, getPartnerParticipant, loadSessionParties } from '../services/participant-resolver';
+import { loadStageStates, partnerProgressFor, progressDTO } from '../services/stage-shim';
 import { displayStatus, parseStatusFilter, pausedSessionIds } from '../services/session-status';
 import { createInvitationUrl } from '../utils/urls';
 import { reachInvitationSentOnAccept } from '../services/milestone-writer';
@@ -183,6 +183,15 @@ export async function listSessions(req: Request, res: Response): Promise<void> {
         c ? [{ sessionId, userId: c.userId, joinedAt: c.joinedAt }] : [],
       ),
     ]);
+    const partnerActivityHidden = new Set(
+      (
+        await Promise.all(
+          [...partners.entries()].map(async ([sessionId, c]) =>
+            c && !(await getCoParticipantPresence({ sessionId, userId: c.userId })).showsActivity ? sessionId : null,
+          ),
+        )
+      ).filter((id): id is string => id !== null),
+    );
     const sessionIds = items.map(p => p.sessionId);
     const paused = await pausedSessionIds(sessionIds);
     const unread = sessionIds.length
@@ -303,7 +312,7 @@ export async function listSessions(req: Request, res: Response): Promise<void> {
             }
           : { id: '', name: partnerDisplayName, nickname: inviteeNames.get(session.id) || null },
         myProgress: dto(myProgress),
-        partnerProgress: dto(partnerProgress),
+        partnerProgress: dto(partnerProgressFor(partnerProgress, !partnerActivityHidden.has(me.sessionId))),
         statusSummary,
         selfActionNeeded,
         partnerActionNeeded,
@@ -644,6 +653,15 @@ export async function acceptInvitation(req: Request, res: Response): Promise<voi
       return;
     }
 
+    // This invitation is still PENDING, but another acceptance already joined someone to the session.
+    if (
+      ['ACTIVE', 'RESOLVED'].includes(invitation.sessionStatus) &&
+      invitation.messageConfirmedAt &&
+      invitation.topicFrameConfirmed
+    ) {
+      errorResponse(res, 'CONFLICT', 'This session has already been joined', 409);
+      return;
+    }
     if (invitation.sessionStatus !== 'INVITED' || !invitation.messageConfirmedAt || !invitation.topicFrameConfirmed) {
       errorResponse(res, 'VALIDATION_ERROR', 'Invitation is not ready to accept', 400);
       return;
@@ -764,6 +782,11 @@ export async function acceptInvitation(req: Request, res: Response): Promise<voi
       const now = await peekInvitation(req.params.id).catch(() => null);
       if (now?.status === 'EXPIRED') {
         errorResponse(res, 'EXPIRED', 'Invitation has expired', 410);
+        return;
+      }
+      // Another accept of the same invitation committed between this request's peek and its transaction.
+      if (now && !isClaimNotice(now) && now.status === 'ACCEPTED') {
+        errorResponse(res, 'CONFLICT', 'Invitation has already been accepted', 409);
         return;
       }
     }

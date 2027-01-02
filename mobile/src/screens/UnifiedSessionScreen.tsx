@@ -1490,7 +1490,7 @@ export function UnifiedSessionScreen({
     invitationClaimDescription(invitation) ??
     getPartnerStageDescription(partnerInfoName, partnerProgress, session?.status);
   const partnerActivitySession = session as
-    | { partnerLastActiveAt?: string | null; partnerLastViewedAt?: string | null }
+    | { partnerLastActiveAt?: string | null; partnerLastViewedAt?: string | null; partnerShowsActivity?: boolean }
     | undefined;
   const partnerLastSeenAt =
     partnerActivitySession?.partnerLastActiveAt ??
@@ -1501,6 +1501,7 @@ export function UnifiedSessionScreen({
       visible={showPartnerInfo}
       name={partnerInfoName}
       isOnline={partnerOnline}
+      showsActivity={partnerActivitySession?.partnerShowsActivity !== false}
       lastSeenAt={partnerLastSeenAt}
       stageDescription={partnerStageDescription}
       topic={topicFrame}
@@ -3925,6 +3926,7 @@ export function UnifiedSessionScreen({
           <SessionChatHeader
             partnerName={partnerName}
             partnerOnline={partnerOnline}
+            partnerShowsActivity={(session as { partnerShowsActivity?: boolean } | undefined)?.partnerShowsActivity !== false}
             connectionStatus={connectionStatus}
             briefStatus={getBriefStatus(session?.status, invitation?.isInviter)}
             rightAction={pendingInvitationShareAction}
@@ -3978,6 +3980,7 @@ export function UnifiedSessionScreen({
         <SessionChatHeader
           partnerName={partnerName}
           partnerOnline={partnerOnline}
+          partnerShowsActivity={(session as { partnerShowsActivity?: boolean } | undefined)?.partnerShowsActivity !== false}
           connectionStatus={connectionStatus}
           briefStatus={getBriefStatus(session?.status, invitation?.isInviter)}
           rightAction={pendingInvitationShareAction}
@@ -4166,6 +4169,7 @@ export function UnifiedSessionScreen({
         <SessionChatHeader
           partnerName={partnerName}
           partnerOnline={partnerOnline}
+          partnerShowsActivity={(session as { partnerShowsActivity?: boolean } | undefined)?.partnerShowsActivity !== false}
           connectionStatus={connectionStatus}
           briefStatus={getBriefStatus(session?.status, invitation?.isInviter)}
           rightAction={pendingInvitationShareAction}
